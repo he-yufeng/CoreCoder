@@ -71,6 +71,17 @@ def main():
             "preview": "saved before the restart",
         }]
         assert original.read_bytes() == before
+        project = Path(work) / "project"
+        project.mkdir()
+        (sessions / "project-session.json").write_text(json.dumps({
+            "model": "fixture-model", "cwd": str(project.resolve()), "messages": [],
+        }), encoding="utf-8")
+        here_args = [cli, "--list-sessions", "--here", "--json"]
+        here = subprocess.run(here_args, cwd=project, env=env, capture_output=True, text=True, check=True, timeout=20)
+        elsewhere = subprocess.run(here_args, cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20)
+        assert not here.stderr and not elsewhere.stderr
+        assert json.loads(here.stdout) == [{"id": "project-session", "model": "fixture-model", "saved_at": "?", "preview": ""}]
+        assert json.loads(elsewhere.stdout) == []
         inspected = subprocess.run([cli, "--inspect-session", "wheel-session"], cwd=work, env=env,
                                    capture_output=True, text=True, check=True)
         assert "Session: wheel-session" in inspected.stdout and "Model: fixture-model" in inspected.stdout
@@ -139,7 +150,7 @@ def main():
     print(json.dumps({"version": corecoder.__version__, "wheelSha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
                       "packageRoot": str(package), "matchingPythonFiles": len(sources),
                       "consoleExit": help_result.returncode, "sessionCatalogExit": catalog.returncode,
-                      "sessionFilterExit": filtered.returncode,
+                      "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
                       "invalidSessionExit": invalid.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,

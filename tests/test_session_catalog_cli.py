@@ -128,6 +128,92 @@ def test_list_sessions_searches_before_the_recent_limit(isolated_sessions, monke
     assert {p.name: p.read_bytes() for p in isolated_sessions.iterdir()} == before
 
 
+def _directory_archive(root, name, cwd, prompt="release checks"):
+    root.mkdir(exist_ok=True)
+    path = root / f"{name}.json"
+    path.write_text(json.dumps({
+        "model": "local-model", "saved_at": "2026-01-01 12:00:00",
+        "cwd": cwd, "messages": [{"role": "user", "content": prompt}],
+    }), encoding="utf-8")
+    return path
+
+
+def test_list_sessions_here_intersects_query_before_limit(isolated_sessions, tmp_path, monkeypatch, capsys):
+    project = tmp_path / "local"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    _directory_archive(isolated_sessions, "earlier-local", str(project.resolve()))
+    _directory_archive(isolated_sessions, "unrelated-local", str(project.resolve()), "draft docs")
+    for i in range(22):
+        _directory_archive(isolated_sessions, f"recent-{i:02}", str(tmp_path / "elsewhere"))
+    before = {p.name: p.read_bytes() for p in isolated_sessions.iterdir()}
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "RELEASE", "--here", "--json"])
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert not result.err
+    assert json.loads(result.out) == [{
+        "id": "earlier-local", "model": "local-model", "saved_at": "2026-01-01 12:00:00", "preview": "release checks",
+    }]
+    assert {p.name: p.read_bytes() for p in isolated_sessions.iterdir()} == before
+
+
+def test_list_sessions_here_excludes_unknown_and_child_directories(isolated_sessions, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    _directory_archive(isolated_sessions, "this-project", str(tmp_path.resolve()))
+    _directory_archive(isolated_sessions, "child-project", str(tmp_path / "child"))
+    _directory_archive(isolated_sessions, "invalid-field", [str(tmp_path)])
+    _directory_archive(isolated_sessions, "relative-field", ".")
+    session.save_session([], "legacy-model", "old-format")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "--here"])
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert not result.err
+    assert "this-project" in result.out
+    assert all(name not in result.out for name in ("child-project", "invalid-field", "relative-field", "old-format"))
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "--json"])
+    cli.main()
+    assert {row["id"] for row in json.loads(capsys.readouterr().out)} == {
+        "this-project", "child-project", "invalid-field", "relative-field", "old-format",
+    }
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "--here", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_fork_keeps_the_original_directory_when_run_elsewhere(isolated_sessions, tmp_path, monkeypatch, capsys):
+    origin = tmp_path / "original-project"
+    origin.mkdir()
+    parent = _directory_archive(isolated_sessions, "source", str(origin.resolve()))
+    before = parent.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--fork-session", "source", "--before-turn", "1"])
+
+    cli.main()
+
+    sid = capsys.readouterr().out.strip().removeprefix("Forked session: ")
+    child = json.loads((isolated_sessions / f"{sid}.json").read_text(encoding="utf-8"))
+    assert child["cwd"] == str(origin.resolve())
+    assert not child["messages"] and parent.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", [[], ["--inspect-session", "saved"], ["--resume", "saved"]])
+def test_here_requires_the_catalog_mode(mode, isolated_sessions, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--here", *mode])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    assert "--here requires --list-sessions" in capsys.readouterr().err
+    assert not isolated_sessions.exists()
+
+
 def test_list_sessions_does_not_search_hidden_message_content(isolated_sessions, monkeypatch, capsys):
     session.save_session([
         {"role": "user", "content": "A" * 80 + "hidden-value"},

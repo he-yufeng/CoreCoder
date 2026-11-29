@@ -1,9 +1,13 @@
 """REPL slash commands: the dispatch loop itself, driven with scripted input."""
 
+import json
+from pathlib import Path
+
 from corecoder import Agent, checkpoints
 from corecoder import session as session_module
 from corecoder.demo import ScriptedLLM
 from corecoder.llm import LLMResponse
+from corecoder.tools import bash as bash_module
 from corecoder.tools import edit as edit_module
 from tests.conftest import repl_with
 
@@ -91,6 +95,29 @@ def test_sessions_reports_empty_then_lists_saved(monkeypatch, tmp_path, capsys):
     session_module.save_session([{"role": "user", "content": "earlier chat"}], "m")
     repl_with(monkeypatch, agent, ["/sessions", "quit"])
     assert "earlier chat" in capsys.readouterr().out
+
+
+def test_save_and_sessions_here_use_the_repl_directory(monkeypatch, tmp_path, capsys):
+    archives = tmp_path / "sessions"
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", archives)
+    own, other = tmp_path / "own-project", tmp_path / "other-project"
+    own.mkdir()
+    other.mkdir()
+    monkeypatch.chdir(own)
+    monkeypatch.setattr(bash_module._local, "cwd", str(other), raising=False)
+    session_module.save_session([], "legacy-model", "legacy")
+    agent = _agent()
+    agent.messages = [{"role": "user", "content": "work in this project"}]
+
+    repl_with(monkeypatch, agent, ["/save", "/sessions --here", "quit"])
+
+    [saved] = archives.glob("session_*.json")
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    assert data["cwd"] == str(Path.cwd()) == str(own.resolve())
+    assert data["messages"] == agent.messages == [{"role": "user", "content": "work in this project"}]
+    out = capsys.readouterr().out
+    assert "work in this project" in " ".join(out.split()) and "legacy-model" not in out
+    assert "Unknown command" not in out
 
 
 def test_diff_lists_files_modified_this_session(monkeypatch, tmp_path, capsys):
