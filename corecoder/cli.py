@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from prompt_toolkit import prompt as pt_prompt
 from prompt_toolkit.history import FileHistory
@@ -52,10 +53,13 @@ def _parse_args():
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
+    p.add_argument("--here", action="store_true", help="With --list-sessions, only show saves from this directory")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
     if args.json and args.list_sessions is None and args.inspect_session is None:
         p.error("--json requires --list-sessions or --inspect-session")
+    if args.here and args.list_sessions is None:
+        p.error("--here requires --list-sessions")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -73,10 +77,13 @@ def _parse_args():
     return args
 
 
-def _show_sessions(query: str = ""):
-    sessions = list_sessions(query)
+def _show_sessions(query: str = "", *, cwd: Path | None = None):
+    sessions = list_sessions(query, cwd=cwd)
     if not sessions:
-        message = "No saved sessions match." if query.strip() else "No saved sessions."
+        if cwd is not None:
+            message = "No saved sessions match in this directory."
+        else:
+            message = "No saved sessions match." if query.strip() else "No saved sessions."
         console.print(message, style="dim")
     for s in sessions:
         console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {s['preview']}", markup=False)
@@ -99,10 +106,11 @@ def main():
     args = _parse_args()
 
     if args.list_sessions is not None:
+        cwd = Path.cwd() if args.here else None
         if args.json:
-            print(json.dumps(list_sessions(args.list_sessions)))
+            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd)))
         else:
-            _show_sessions(args.list_sessions)
+            _show_sessions(args.list_sessions, cwd=cwd)
         return
 
     if args.inspect_session is not None:
@@ -270,6 +278,7 @@ def _run_once(agent: Agent, prompt: str):
 
 def _repl(agent: Agent, config: Config):
     """Interactive read-eval-print loop."""
+    cwd = Path.cwd()
     perm = agent.permission
     mode = "auto-approve every tool call (--yes)" if (perm and perm.allow_all) else "ask before mutating tools"
     mcp_count = sum(1 for t in agent.tools if t.name.startswith("mcp__"))
@@ -369,7 +378,7 @@ def _repl(agent: Agent, config: Config):
                 console.print(f"[dim]Nothing to compress ({before} tokens, {len(agent.messages)} messages)[/dim]")
             continue
         if user_input == "/save":
-            sid = save_session(agent.messages, config.model)
+            sid = save_session(agent.messages, config.model, cwd=str(cwd))
             console.print(f"[green]Session saved: {sid}[/green]")
             console.print(f"Resume with: corecoder -r {sid}")
             continue
@@ -389,8 +398,8 @@ def _repl(agent: Agent, config: Config):
             if left:
                 console.print(f"[dim]{left} more checkpoint(s) on the stack.[/dim]")
             continue
-        if user_input == "/sessions":
-            _show_sessions()
+        if user_input in ("/sessions", "/sessions --here"):
+            _show_sessions(cwd=cwd if user_input == "/sessions --here" else None)
             continue
         if user_input == "/mcp" or user_input.startswith("/mcp "):
             _mcp(user_input[4:].strip())
@@ -476,7 +485,7 @@ def _show_help():
         "  /undo          Revert the most recent file change\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
-        "  /sessions      List saved sessions\n"
+        "  /sessions      List saved sessions; /sessions --here filters by directory\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"
         "  quit           Exit CoreCoder\n"
         "\n"

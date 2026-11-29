@@ -44,12 +44,12 @@ def _session_path(session_id: str) -> Path:
     return path
 
 
-def save_session(messages: list[dict], model: str, session_id: str | None = None) -> str:
+def save_session(messages: list[dict], model: str, session_id: str | None = None, *, cwd: str | None = None) -> str:
     """Save conversation to disk. Returns the session ID."""
-    return _write_session(messages, model, _normalize_session_id(session_id), create_only=False)
+    return _write_session(messages, model, _normalize_session_id(session_id), create_only=False, cwd=cwd)
 
 
-def _write_session(messages: list[dict], model: str, session_id: str, *, create_only: bool) -> str:
+def _write_session(messages: list[dict], model: str, session_id: str, *, create_only: bool, cwd: str | None) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     data = {
         "id": session_id,
@@ -57,6 +57,8 @@ def _write_session(messages: list[dict], model: str, session_id: str, *, create_
         "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "messages": messages,
     }
+    if cwd:
+        data["cwd"] = cwd
 
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
@@ -90,6 +92,7 @@ class SavedSession:
     model: str
     saved_at: str
     messages: list[dict]
+    cwd: str | None = None
 
     def retained_turn_starts(self) -> list[int]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
@@ -114,7 +117,7 @@ def fork_session(saved: SavedSession, before_turn: int) -> str:
     if not 1 <= before_turn <= len(starts):
         raise ValueError(f"Turn {before_turn} is out of range. Retained turns: {len(starts)}.")
     prefix = saved.messages[:starts[before_turn - 1]]
-    return _write_session(prefix, saved.model, _new_session_id(), create_only=True)
+    return _write_session(prefix, saved.model, _new_session_id(), create_only=True, cwd=saved.cwd)
 
 
 def common_message_prefix(left: list[dict], right: list[dict]) -> int:
@@ -147,7 +150,11 @@ def read_session(session_id: str) -> SavedSession:
         raise SessionFormatError("Expected messages with roles")
 
     saved_at = data.get("saved_at")
-    return SavedSession(path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages)
+    cwd = data.get("cwd")
+    return SavedSession(
+        path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
+        cwd if isinstance(cwd, str) else None,
+    )
 
 
 def load_session(session_id: str) -> tuple[list[dict], str] | None:
@@ -159,8 +166,8 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
     return saved.messages, saved.model
 
 
-def list_sessions(query: str = "") -> list[dict]:
-    """List up to 20 sessions matching ID, model, or displayed preview."""
+def list_sessions(query: str = "", *, cwd: Path | None = None) -> list[dict]:
+    """List up to 20 sessions matching ID, model, or preview, optionally in one directory."""
     query = query.strip().casefold()
     sessions = []
     for f in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
@@ -169,6 +176,8 @@ def list_sessions(query: str = "") -> list[dict]:
         try:
             saved = read_session(f.stem)
         except (ValueError, OSError):
+            continue
+        if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
             continue
 
         preview = ""
