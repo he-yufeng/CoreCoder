@@ -10,6 +10,7 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -98,15 +99,20 @@ class SavedSession:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
         return [i for i in range(start, len(self.messages)) if self.messages[i]["role"] == "user"]
 
-    def to_markdown(self) -> str:
-        """Export retained dialogue without including structured tool data."""
+    def retained_dialogue(self) -> Iterator[tuple[str, str]]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
-        sections = [f"# Session {self.session_id}"]
-        for message in self.messages[start:]:
+        for i in range(start, len(self.messages)):
+            message = self.messages[i]
             role = message["role"]
             content = message.get("content")
             if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                sections.append(f"## {role.capitalize()}\n\n{content}")
+                yield role, content
+
+    def to_markdown(self) -> str:
+        """Export retained dialogue without including structured tool data."""
+        sections = [f"# Session {self.session_id}"]
+        for role, content in self.retained_dialogue():
+            sections.append(f"## {role.capitalize()}\n\n{content}")
         if len(sections) == 1:
             sections.append("No retained dialogue.")
         return "\n\n".join(sections) + "\n"
@@ -166,9 +172,11 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
     return saved.messages, saved.model
 
 
-def list_sessions(query: str = "", *, cwd: Path | None = None) -> list[dict]:
-    """List up to 20 sessions matching ID, model, or preview, optionally in one directory."""
+def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False) -> list[dict]:
+    """List up to 20 sessions matching metadata or, on request, retained text."""
     query = query.strip().casefold()
+    if search_content and not query:
+        return []
     sessions = []
     for f in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
         if f.stem != _normalize_session_id(f.stem):
@@ -180,14 +188,19 @@ def list_sessions(query: str = "", *, cwd: Path | None = None) -> list[dict]:
         if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
             continue
 
-        preview = ""
-        for message in saved.messages:
-            content = message.get("content")
-            if message["role"] == "user" and isinstance(content, str) and content:
-                preview = content[:80]
-                break
-        if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview)):
-            continue
+        if search_content:
+            if not any(query in content.casefold() for _, content in saved.retained_dialogue()):
+                continue
+            preview = next((content[:80] for role, content in saved.retained_dialogue() if role == "user"), "")
+        else:
+            preview = ""
+            for message in saved.messages:
+                content = message.get("content")
+                if message["role"] == "user" and isinstance(content, str) and content:
+                    preview = content[:80]
+                    break
+            if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview)):
+                continue
         sessions.append({
             "id": f.stem,
             "model": saved.model,

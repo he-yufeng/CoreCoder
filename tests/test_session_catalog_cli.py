@@ -228,6 +228,84 @@ def test_list_sessions_does_not_search_hidden_message_content(isolated_sessions,
     assert "hidden-value" not in output.out + output.err
 
 
+@pytest.mark.parametrize("query,json_output", [("STRASSE", True), ("随后说明", False)])
+def test_search_content_matches_later_dialogue(query, json_output, isolated_sessions, monkeypatch, capsys):
+    session.save_session([
+        {"role": "user", "content": "Opening prompt"},
+        {"role": "assistant", "content": "Straße details", "tool_calls": [{"id": "fixture"}]},
+        {"role": "user", "content": "随后说明"},
+    ], "model", "matching")
+    before = (isolated_sessions / "matching.json").read_bytes()
+    args = ["corecoder", "--list-sessions", query, "--search-content"]
+    monkeypatch.setattr(sys, "argv", args + (["--json"] if json_output else []))
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert result.err == ""
+    if json_output:
+        [row] = json.loads(result.out)
+        assert set(row) == {"id", "model", "saved_at", "preview"}
+        assert row["id"] == "matching" and row["preview"] == "Opening prompt"
+    else:
+        assert "matching" in result.out and "Opening prompt" in result.out
+    assert "Straße" not in result.out and "随后说明" not in result.out
+    assert (isolated_sessions / "matching.json").read_bytes() == before
+
+
+def test_search_content_excludes_summary_and_hidden_fields(isolated_sessions, monkeypatch, capsys):
+    marker = "[Context compressed - conversation summary]"
+    session.save_session([
+        {"role": "user", "content": f"{marker}\nhidden value"},
+        {"role": "assistant", "content": "Got it, I have the context from our earlier conversation."},
+        {"role": "system", "content": "hidden value"},
+        {"role": "tool", "content": "hidden value"},
+        {"role": "user", "content": {"body": "hidden value"}},
+        {"role": "user", "content": "First retained prompt"},
+        {"role": "assistant", "content": "Next step", "reasoning_content": "hidden value",
+         "tool_calls": [{"function": {"arguments": "hidden value"}}]},
+        {"role": "user", "content": f"{marker}\nQuoted during discussion"},
+    ], "metadata-only", "fixture")
+    for query in ("hidden value", "earlier conversation", "metadata-only", "prompt Next"):
+        monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", query, "--search-content", "--json"])
+        cli.main()
+        assert json.loads(capsys.readouterr().out) == []
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", marker, "--search-content", "--json"])
+    cli.main()
+    [row] = json.loads(capsys.readouterr().out)
+    assert row["preview"] == "First retained prompt"
+
+
+def test_search_content_combines_directory_match_and_limit(isolated_sessions, tmp_path, monkeypatch, capsys):
+    here, elsewhere = tmp_path / "here", tmp_path / "elsewhere"
+    here.mkdir()
+    elsewhere.mkdir()
+    history = [{"role": "assistant", "content": "build receipt"}]
+    for i in range(21):
+        session.save_session(history, "m", f"here_{i:02}", cwd=str(here))
+        session.save_session(history, "m", f"z_away_{i:02}", cwd=str(elsewhere))
+    session.save_session(history, "m", "z_old")
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "build receipt", "--search-content", "--here", "--json"])
+
+    cli.main()
+
+    rows = json.loads(capsys.readouterr().out)
+    assert [row["id"] for row in rows] == [f"here_{i:02}" for i in range(20, 0, -1)]
+    assert all(row["preview"] == "" for row in rows)
+
+
+@pytest.mark.parametrize("args", [[], ["--list-sessions"], ["--list-sessions", "  "]])
+def test_search_content_requires_a_query(args, isolated_sessions, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--search-content", *args])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    assert "--search-content requires --list-sessions QUERY" in capsys.readouterr().err
+    assert not isolated_sessions.exists()
+
+
 def test_list_sessions_skips_non_object_record(isolated_sessions, monkeypatch, capsys):
     sid = session.save_session([{"role": "user", "content": "keep this"}], "m")
     unreadable = isolated_sessions / "zz_not_a_session.json"

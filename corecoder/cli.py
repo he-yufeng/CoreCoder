@@ -54,8 +54,11 @@ def _parse_args():
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
     p.add_argument("--here", action="store_true", help="With --list-sessions, only show saves from this directory")
+    p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
+    if args.search_content and not (args.list_sessions or "").strip():
+        p.error("--search-content requires --list-sessions QUERY")
     if args.json and args.list_sessions is None and args.inspect_session is None:
         p.error("--json requires --list-sessions or --inspect-session")
     if args.here and args.list_sessions is None:
@@ -77,8 +80,8 @@ def _parse_args():
     return args
 
 
-def _show_sessions(query: str = "", *, cwd: Path | None = None):
-    sessions = list_sessions(query, cwd=cwd)
+def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False):
+    sessions = list_sessions(query, cwd=cwd, search_content=search_content)
     if not sessions:
         if cwd is not None:
             message = "No saved sessions match in this directory."
@@ -108,9 +111,9 @@ def main():
     if args.list_sessions is not None:
         cwd = Path.cwd() if args.here else None
         if args.json:
-            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd)))
+            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content)))
         else:
-            _show_sessions(args.list_sessions, cwd=cwd)
+            _show_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content)
         return
 
     if args.inspect_session is not None:

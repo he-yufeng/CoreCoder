@@ -129,6 +129,14 @@ def main():
         expected_transcript = "# Session dialogue\n\n## User\n\n请继续\n\n## Assistant\n\nVisible answer\n"
         assert exported.stdout == expected_transcript.encode("utf-8")
         assert not exported.stderr and transcript.read_bytes() == original_transcript
+        content_search = subprocess.run(
+            [cli, "--list-sessions", "visible ANSWER", "--search-content", "--json"],
+            cwd=work, env=env, capture_output=True, encoding="utf-8", check=True, timeout=20,
+        )
+        assert json.loads(content_search.stdout) == [
+            {"id": "dialogue", "model": "fixture-model", "saved_at": "?", "preview": "请继续"},
+        ]
+        assert not content_search.stderr and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -155,7 +163,7 @@ def main():
                       "invalidSessionExit": invalid.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
-                      "resourceTestsExit": result}, indent=2))
+                      "sessionContentExit": content_search.returncode, "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 
 
