@@ -21,7 +21,15 @@ from .hooks import load_hooks
 from .llm import LLM, LiteLLM
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
-from .session import SavedSession, common_message_prefix, fork_session, list_sessions, read_session, save_session
+from .session import (
+    SavedSession,
+    common_message_prefix,
+    export_all_sessions,
+    fork_session,
+    list_sessions,
+    read_session,
+    save_session,
+)
 from .tools import ALL_TOOLS
 
 console = Console()
@@ -50,11 +58,12 @@ def _parse_args():
     )
     sessions.add_argument("--inspect-session", metavar="ID", help="Check a saved session and show its metadata offline")
     sessions.add_argument("--export-session", metavar="ID", help="Export saved dialogue as Markdown offline")
+    sessions.add_argument("--export-all-sessions", metavar="DIR", help="Export all retained dialogues and an index into a new directory")
     sessions.add_argument("--fork-session", metavar="ID", help="Create a session before a retained turn, offline")
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
-    p.add_argument("--here", action="store_true", help="With --list-sessions, only show saves from this directory")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions or --export-all-sessions to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -65,8 +74,8 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.json and args.list_sessions is None and args.inspect_session is None:
         p.error("--json requires --list-sessions or --inspect-session")
-    if args.here and args.list_sessions is None:
-        p.error("--here requires --list-sessions")
+    if args.here and args.list_sessions is None and args.export_all_sessions is None:
+        p.error("--here requires --list-sessions or --export-all-sessions")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -76,6 +85,7 @@ def _parse_args():
             ("--list-sessions", args.list_sessions is not None),
             ("--inspect-session", args.inspect_session is not None),
             ("--export-session", args.export_session is not None),
+            ("--export-all-sessions", args.export_all_sessions is not None),
             ("--fork-session", args.fork_session is not None),
             ("--compare-sessions", args.compare_sessions is not None),
         ):
@@ -155,6 +165,16 @@ def main():
             )
             if usage is not None:
                 _show_context(usage)
+        return
+
+    if args.export_all_sessions is not None:
+        destination = Path(args.export_all_sessions)
+        try:
+            records = export_all_sessions(destination, cwd=Path.cwd() if args.here else None)
+        except (OSError, ValueError) as exc:
+            err_console.print(f"Could not export sessions: {exc}", style="red", markup=False)
+            raise SystemExit(1) from None
+        console.print(f"Exported {len(records)} sessions to {destination.resolve()}", markup=False, soft_wrap=True)
         return
 
     if args.export_session is not None:

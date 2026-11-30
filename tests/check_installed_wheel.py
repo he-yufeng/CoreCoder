@@ -149,6 +149,18 @@ def main():
         assert usage["estimated_tokens"] == sum(usage["by_component"].values())
         assert "private" not in context.stdout and not context.stderr
         assert transcript.read_bytes() == original_transcript
+        backup = Path(work) / "backup"
+        exported_all = subprocess.run(
+            [cli, "--export-all-sessions", str(backup)], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        index = json.loads((backup / "index.json").read_text(encoding="utf-8"))
+        assert {row["id"] for row in index} == {"wheel-session", "project-session", "dialogue", fork_id}
+        assert all((backup / row["file"]).is_file() for row in index)
+        assert "Visible answer" in (backup / "dialogue.md").read_text(encoding="utf-8")
+        assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
+        assert "Exported 4 sessions" in exported_all.stdout and not exported_all.stderr
+        assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -176,7 +188,7 @@ def main():
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
-                      "resourceTestsExit": result}, indent=2))
+                      "sessionExportAllExit": exported_all.returncode, "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 
 

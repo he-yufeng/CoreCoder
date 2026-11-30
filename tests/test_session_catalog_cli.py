@@ -730,6 +730,91 @@ def test_export_empty_dialogue_has_no_hidden_content(isolated_sessions, monkeypa
     assert result.out == "# Session empty\n\nNo retained dialogue.\n"
 
 
+def test_export_all_sessions_writes_complete_archive_without_modifying_sources(isolated_sessions, tmp_path, monkeypatch, capsys):
+    _directory_archive(isolated_sessions, "alpha", str(tmp_path), "Visible prompt")
+    session.save_session([{"role": "tool", "content": "private tool output"}], "empty-model", "beta")
+    (isolated_sessions / "corrupt.json").write_text('{"model": "m", "messages": null}', encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in isolated_sessions.iterdir()}
+    destination = tmp_path / "backup"
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-all-sessions", str(destination)])
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert result.err == "" and f"Exported 2 sessions to {destination}" in result.out
+    assert (destination / "alpha.md").read_text(encoding="utf-8") == "# Session alpha\n\n## User\n\nVisible prompt\n"
+    assert (destination / "beta.md").read_text(encoding="utf-8") == "# Session beta\n\nNo retained dialogue.\n"
+    index = json.loads((destination / "index.json").read_text(encoding="utf-8"))
+    assert [row["id"] for row in index] == ["beta", "alpha"]
+    assert index[0] == {
+        "id": "beta", "model": "empty-model", "saved_at": index[0]["saved_at"],
+        "file": "beta.md", "stored_messages": 1, "retained_turns": 0,
+    }
+    assert index[1]["file"] == "alpha.md" and index[1]["stored_messages"] == 1 and index[1]["retained_turns"] == 1
+    assert {path.name: path.read_bytes() for path in isolated_sessions.iterdir()} == before
+
+
+def test_export_all_sessions_here_exports_only_the_current_directory(isolated_sessions, tmp_path, monkeypatch, capsys):
+    project = tmp_path / "project"
+    project.mkdir()
+    _directory_archive(isolated_sessions, "local", str(project.resolve()))
+    _directory_archive(isolated_sessions, "other", str(tmp_path / "elsewhere"))
+    destination = tmp_path / "backup-here"
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-all-sessions", str(destination), "--here"])
+
+    cli.main()
+
+    assert [row["id"] for row in json.loads((destination / "index.json").read_text(encoding="utf-8"))] == ["local"]
+    assert (destination / "local.md").is_file() and not (destination / "other.md").exists()
+
+
+def test_export_all_sessions_rejects_an_existing_destination_without_overwrite(isolated_sessions, tmp_path, monkeypatch, capsys):
+    session.save_session([], "m", "source")
+    destination = tmp_path / "occupied"
+    destination.mkdir()
+    keep = destination / "keep.txt"
+    keep.write_text("do not replace", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-all-sessions", str(destination)])
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 1 and "already exists" in capsys.readouterr().err
+    assert keep.read_text(encoding="utf-8") == "do not replace"
+    assert not (destination / "index.json").exists()
+
+
+def test_export_all_sessions_cleans_its_staging_directory_on_failure(isolated_sessions, tmp_path, monkeypatch, capsys):
+    session.save_session([{"role": "user", "content": "kept"}], "m", "source")
+    destination = tmp_path / "failed-backup"
+    original_write_text = type(destination).write_text
+
+    def fail_index(path, *args, **kwargs):
+        if path.name == "index.json":
+            raise OSError("fixture disk full")
+        return original_write_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(destination), "write_text", fail_index)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-all-sessions", str(destination)])
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 1 and "could not export sessions" in capsys.readouterr().err.lower()
+    assert not destination.exists() and not list(tmp_path.glob(".failed-backup.tmp-*"))
+
+
+def test_export_all_sessions_empty_archive_has_an_empty_index(isolated_sessions, tmp_path, monkeypatch, capsys):
+    destination = tmp_path / "empty-backup"
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-all-sessions", str(destination)])
+
+    cli.main()
+
+    assert json.loads((destination / "index.json").read_text(encoding="utf-8")) == []
+    assert "Exported 0 sessions" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("other", [["--resume", "id"], ["-p", ""], ["--demo"], ["--list-sessions"], ["--json"]])
 def test_export_session_rejects_conflicting_modes(other, isolated_sessions, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["corecoder", "--export-session", "fixture", *other])
