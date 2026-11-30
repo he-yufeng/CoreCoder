@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。1.6k 行引擎、整包 3768 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。1.7k 行引擎、整包 3820 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1688_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-1708_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 1688 行 / 整包 3768 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 1708 行 / 整包 3820 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1688 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 3768 行、净 3159 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1708 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 3820 行、净 3206 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -93,15 +93,15 @@ corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完�
 corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       240 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计       407 行
-├── context.py      三层上下文压缩                     265 行
-├── session.py      会话存盘 / 续聊 / 导出            200 行
+├── context.py      三层上下文压缩与占用估算            288 行
+├── session.py      会话存盘 / 续聊 / 导出            213 行
 ├── permissions.py  改动类工具的用户授权                81 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
 ├── mcp.py          MCP 工具、文本资源和提示模板         413 行
 ├── mcp_http.py     远程 Streamable HTTP 连接           229 行
 ├── prompt.py       系统提示词                          41 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        502 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        534 行
 ├── config.py       环境变量配置                        61 行
 ├── checkpoints.py  /undo 快照与回滚                     125 行
 ├── demo.py         离线端到端演示                       101 行
@@ -223,6 +223,7 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /model <名称>    切换模型
 /compact         手动压缩上下文
 /tokens          查看 token 用量和费用估算
+/context         查看当前上下文占用和压缩阈值
 /diff            查看本次会话改过的文件
 /undo            撤销最近一次文件改动
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
@@ -242,6 +243,10 @@ quit / exit      退出（Ctrl+C 取消当前回合）
 来回切换仓库时，用 `corecoder --list-sessions --here`，或者在交互界面输入 `/sessions --here`，只找从这个目录启动后保存的会话。`/save` 记的是启动交互界面时的目录，不是 Bash 工具最后一次 `cd` 的位置。筛选按目录精确匹配，先筛再取 20 条，可以和搜索词及 `--json` 一起用。没有目录记录的旧档仍能从全量清单找到；会话分支沿用源存档的目录，续聊不会替你切目录。
 
 用 `corecoder --inspect-session ID --json` 单独核对一份存档，不输出正文或预览。结果是一个包含 `id`、`model`、`saved_at`、`stored_messages` 和 `retained_turns` 的对象。存档消息数包含已有的压缩摘要和确认消息，保留回合数只统计仍能拿来分支的用户请求。找不到存档或格式不对时退出码为 1，标准输出留空。
+
+长对话快装不下了，输入 `/context` 看看空间花在哪儿：正文、压缩摘要、工具调用、工具返回和其他消息各占多少。它还列出当前预算和三层压缩的触发阈值。这个数字按消息缓冲区估算，不算另外注入的系统提示、任务清单、工具定义和协议开销，不等于请求大小或账单。要看模型累计用量，还是用 `/tokens`。
+
+对旧存档用 `corecoder --inspect-session ID --context --json` 离线盘点。新增的 `context` 对象包含估算值和未计入的结构化正文条数，不回显消息，不猜旧会话的预算。不加 `--context` 时，原来的 JSON 字段不变。
 
 想复盘对话但不想继续运行时，用 `corecoder --export-session ID > dialogue.md` 导出 UTF-8 Markdown。它按原序保留存档里仍有的用户和助手正文，不包括内部摘要和结构化工具数据，不修改存档，也不用 API key。已经被压缩掉的回合不会恢复，正文也不会自动脱敏。
 

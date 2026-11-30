@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from corecoder import cli, session
-from corecoder.context import ContextManager
+from corecoder.context import ContextManager, estimate_tokens
 
 
 @pytest.fixture
@@ -20,6 +20,70 @@ def isolated_sessions(monkeypatch, tmp_path):
     for name in ("LLM", "LiteLLM", "load_mcp_tools", "load_hooks"):
         monkeypatch.setattr(cli, name, unexpected_init)
     return root
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_inspect_context_reports_only_estimates_for_the_saved_buffer(isolated_sessions, monkeypatch, capsys, as_json):
+    calls = [{"id": "fixture", "function": {"name": "private call", "arguments": "{}"}}]
+    messages = [
+        {"role": "user", "content": ContextManager._SUMMARY_MARKER + "\nprivate summary"},
+        {"role": "assistant", "content": ContextManager._SUMMARY_ACK},
+        {"role": "user", "content": "这段正文不能回显"},
+        {"role": "assistant", "content": None, "tool_calls": calls, "reasoning_content": "private thought"},
+        {"role": "tool", "content": "private tool result"},
+        {"role": "system", "content": "private stored instruction"},
+        {"role": "user", "content": [{"type": "text", "text": "private structured body"}]},
+    ]
+    session.save_session(messages, "fixture-model", "buffer")
+    path = isolated_sessions / "buffer.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "buffer", "--context", *(["--json"] if as_json else [])])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    counts = {
+        "dialogue": estimate_tokens(messages[2:3]),
+        "summary": estimate_tokens(messages[:2]),
+        "tool_calls": estimate_tokens(messages[3:4]),
+        "tool_results": estimate_tokens(messages[4:5]),
+        "other": estimate_tokens(messages[5:6]),
+    }
+    assert output.err == "" and "private" not in output.out and "这段正文" not in output.out
+    if as_json:
+        report = json.loads(output.out)
+        assert report["stored_messages"] == 7 and report["retained_turns"] == 2
+        assert report["context"] == {
+            "estimated_tokens": estimate_tokens(messages[:6]), "by_component": counts,
+            "unestimated_content_messages": 1,
+        }
+    else:
+        assert f"Estimated context: {sum(counts.values()):,} tokens" in output.out
+        assert "Structured message bodies not estimated: 1" in output.out
+        assert "thresholds" not in output.out.lower()
+    assert path.read_bytes() == before
+
+
+def test_inspect_context_of_an_empty_session_and_missing_session(isolated_sessions, monkeypatch, capsys):
+    session.save_session([], "fixture-model", "empty")
+    args = ["corecoder", "--inspect-session", "empty", "--context", "--json"]
+    monkeypatch.setattr(sys, "argv", args)
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["context"]["estimated_tokens"] == 0
+
+    args[2] = "missing"
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    result = capsys.readouterr()
+    assert error.value.code == 1 and not result.out and "not found" in result.err
+
+
+@pytest.mark.parametrize("other", [[], ["--list-sessions"], ["--resume", "old"]])
+def test_context_option_is_only_valid_for_session_inspection(isolated_sessions, monkeypatch, capsys, other):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--context", *other])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2 and "--context requires --inspect-session" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("left_tail,right_tail,shared,difference", [

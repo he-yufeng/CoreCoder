@@ -118,8 +118,10 @@ def main():
         transcript = sessions / "dialogue.json"
         transcript.write_text(json.dumps({"model": "fixture-model", "messages": [
             {"role": "user", "content": "请继续"},
-            {"role": "assistant", "content": "Visible answer", "reasoning_content": "private reasoning"},
+            {"role": "assistant", "content": "Visible answer", "reasoning_content": "private reasoning",
+             "tool_calls": [{"id": "fixture", "function": {"name": "synthetic", "arguments": "{}"}}]},
             {"role": "tool", "content": "private tool output"},
+            {"role": "user", "content": [{"type": "text", "text": "private structured body"}]},
         ]}, ensure_ascii=False), encoding="utf-8")
         original_transcript = transcript.read_bytes()
         exported = subprocess.run(
@@ -137,6 +139,16 @@ def main():
             {"id": "dialogue", "model": "fixture-model", "saved_at": "?", "preview": "请继续"},
         ]
         assert not content_search.stderr and transcript.read_bytes() == original_transcript
+        context = subprocess.run(
+            [cli, "--inspect-session", transcript.stem, "--context", "--json"],
+            cwd=work, env=env, capture_output=True, encoding="utf-8", check=True, timeout=20,
+        )
+        usage = json.loads(context.stdout)["context"]
+        assert usage["unestimated_content_messages"] == 1
+        assert usage["by_component"]["tool_calls"] > 0 and usage["by_component"]["tool_results"] > 0
+        assert usage["estimated_tokens"] == sum(usage["by_component"].values())
+        assert "private" not in context.stdout and not context.stderr
+        assert transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -163,7 +175,8 @@ def main():
                       "invalidSessionExit": invalid.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
-                      "sessionContentExit": content_search.returncode, "resourceTestsExit": result}, indent=2))
+                      "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
+                      "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 
 
