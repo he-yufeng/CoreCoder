@@ -3,8 +3,9 @@
 import json
 from pathlib import Path
 
-from corecoder import Agent, checkpoints
+from corecoder import Agent, Config, checkpoints
 from corecoder import session as session_module
+from corecoder.context import estimate_tokens
 from corecoder.demo import ScriptedLLM
 from corecoder.llm import LLMResponse
 from corecoder.tools import bash as bash_module
@@ -54,6 +55,30 @@ def test_tokens_prints_usage(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Tokens:" in out
     assert "2 completion" in out
+
+
+def test_context_reports_the_agents_live_budget_without_changing_messages(monkeypatch, capsys):
+    agent = Agent(llm=ScriptedLLM([]), tools=[], max_context_tokens=2_000)
+    agent.messages = [
+        {"role": "user", "content": "不要回显正文"},
+        {"role": "tool", "content": "synthetic tool result that should stay private"},
+    ]
+    before = json.dumps(agent.messages)
+    expected = estimate_tokens(agent.messages)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("diagnostics must not chat or compact")
+
+    monkeypatch.setattr(agent, "chat", unexpected)
+    monkeypatch.setattr(agent.context, "maybe_compress", unexpected)
+    repl_with(monkeypatch, agent, ["/context", "/help", "quit"], Config(max_context_tokens=5_000))
+
+    out = capsys.readouterr().out
+    assert f"Estimated context: {expected} / 2,000 tokens" in out
+    assert "Tool trim > 1,000" in out and "Summary > 1,400" in out and "Hard collapse > 1,800" in out
+    assert "Tool results:" in out and "/context" in out
+    assert "should stay private" not in out and "不要回显正文" not in out
+    assert "Unknown command" not in out and json.dumps(agent.messages) == before
 
 
 def test_model_commands_show_and_switch(monkeypatch, capsys):

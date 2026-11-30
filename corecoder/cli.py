@@ -16,6 +16,7 @@ from rich.panel import Panel
 from . import __version__
 from .agent import Agent
 from .config import Config
+from .context import ContextManager, context_usage
 from .hooks import load_hooks
 from .llm import LLM, LiteLLM
 from .mcp import load_mcp_tools
@@ -55,8 +56,11 @@ def _parse_args():
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
     p.add_argument("--here", action="store_true", help="With --list-sessions, only show saves from this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
+    p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
+    if args.context and args.inspect_session is None:
+        p.error("--context requires --inspect-session")
     if args.search_content and not (args.list_sessions or "").strip():
         p.error("--search-content requires --list-sessions QUERY")
     if args.json and args.list_sessions is None and args.inspect_session is None:
@@ -92,6 +96,21 @@ def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: 
         console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {s['preview']}", markup=False)
 
 
+def _show_context(usage: dict, context: ContextManager | None = None):
+    budget = f" / {context.max_tokens:,}" if context is not None else ""
+    console.print(f"Estimated context: {usage['estimated_tokens']:,}{budget} tokens")
+    for name, tokens in usage["by_component"].items():
+        label = name.replace("_", " ").capitalize()
+        console.print(f"  {label}: {tokens:,}")
+    if usage["unestimated_content_messages"]:
+        console.print(f"Structured message bodies not estimated: {usage['unestimated_content_messages']}")
+    if context is not None:
+        trim_at, summarize_at, collapse_at = context.compaction_thresholds
+        console.print("Compaction thresholds:")
+        console.print(f"  Tool trim > {trim_at:,}\n  Summary > {summarize_at:,}\n  Hard collapse > {collapse_at:,}")
+    console.print("Message buffer estimate, not provider usage.", style="dim")
+
+
 def _require_saved_session(session_id: str) -> SavedSession:
     try:
         return read_session(session_id)
@@ -119,17 +138,23 @@ def main():
     if args.inspect_session is not None:
         saved = _require_saved_session(args.inspect_session)
         turns = len(saved.retained_turn_starts())
+        usage = context_usage(saved.messages) if args.context else None
         if args.json:
-            print(json.dumps({
+            payload = {
                 "id": saved.session_id, "model": saved.model, "saved_at": saved.saved_at,
                 "stored_messages": len(saved.messages), "retained_turns": turns,
-            }))
+            }
+            if usage is not None:
+                payload["context"] = usage
+            print(json.dumps(payload))
         else:
             console.print(
                 f"Session: {saved.session_id}\nModel: {saved.model}\nSaved: {saved.saved_at}\n"
                 f"Messages: {len(saved.messages)}\nRetained turns: {turns}",
                 markup=False,
             )
+            if usage is not None:
+                _show_context(usage)
         return
 
     if args.export_session is not None:
@@ -361,6 +386,9 @@ def _repl(agent: Agent, config: Config):
                 line += f"  (~${cost:.4f})"
             console.print(line)
             continue
+        if user_input == "/context":
+            _show_context(context_usage(agent.messages), agent.context)
+            continue
         if user_input == "/model" or user_input.startswith("/model "):
             new_model = user_input[7:].strip() if user_input.startswith("/model ") else ""
             if new_model:
@@ -483,6 +511,7 @@ def _show_help():
         "  /model         Show current model\n"
         "  /model <name>  Switch model mid-conversation\n"
         "  /tokens        Show token usage\n"
+        "  /context       Show the current context estimate and compaction thresholds\n"
         "  /compact       Compress conversation context\n"
         "  /diff          Show files modified this session\n"
         "  /undo          Revert the most recent file change\n"

@@ -45,6 +45,25 @@ def estimate_tokens(messages: list[dict]) -> int:
     return total
 
 
+def context_usage(messages: list[dict]) -> dict:
+    """Break down the message buffer using the compactor's token estimate."""
+    counts = dict.fromkeys(("dialogue", "summary", "tool_calls", "tool_results", "other"), 0)
+    by_role = {"user": "dialogue", "assistant": "dialogue", "tool": "tool_results"}
+    summary_end = 2 if ContextManager.has_summary_prefix(messages) else 0
+    unestimated = 0
+    for index, message in enumerate(messages):
+        content = message.get("content")
+        if isinstance(content, str):
+            component = "summary" if index < summary_end else by_role.get(message.get("role"), "other")
+            counts[component] += _approx_tokens(content)
+        elif content is not None:
+            unestimated += 1
+        if calls := message.get("tool_calls"):
+            counts["tool_calls"] += _approx_tokens(str(calls))
+    return {"estimated_tokens": sum(counts.values()), "by_component": counts,
+            "unestimated_content_messages": unestimated}
+
+
 class ContextManager:
     def __init__(self, max_tokens: int = 128_000):
         self.max_tokens = max_tokens
@@ -52,6 +71,10 @@ class ContextManager:
         self._snip_at = int(max_tokens * 0.50)    # 50% -> snip tool outputs
         self._summarize_at = int(max_tokens * 0.70)  # 70% -> LLM summarize
         self._collapse_at = int(max_tokens * 0.90)   # 90% -> hard collapse
+
+    @property
+    def compaction_thresholds(self) -> tuple[int, int, int]:
+        return self._snip_at, self._summarize_at, self._collapse_at
 
     def maybe_compress(self, messages: list[dict], llm: LLM | None = None) -> bool:
         """Apply compression layers as needed. Returns True if any compression happened."""
