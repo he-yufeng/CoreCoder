@@ -8,12 +8,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, mkdtemp
 
 from .context import ContextManager
 
@@ -172,8 +173,8 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
     return saved.messages, saved.model
 
 
-def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False) -> list[dict]:
-    """List up to 20 sessions matching metadata or, on request, retained text."""
+def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False, limit: int | None = 20) -> list[dict]:
+    """List matching sessions, defaulting to the 20 most recent filenames."""
     query = query.strip().casefold()
     if search_content and not query:
         return []
@@ -207,7 +208,38 @@ def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: b
             "saved_at": saved.saved_at,
             "preview": preview,
         })
-        if len(sessions) == 20:
+        if limit is not None and len(sessions) == limit:
             break
 
     return sessions
+
+
+def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
+    """Write every retained dialogue and an index into a new directory atomically."""
+    destination = destination.resolve()
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Export destination already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
+    try:
+        records = []
+        for metadata in list_sessions(cwd=cwd, limit=None):
+            saved = read_session(metadata["id"])
+            filename = f"{saved.session_id}.md"
+            (staging / filename).write_text(saved.to_markdown(), encoding="utf-8")
+            records.append({
+                "id": saved.session_id,
+                "model": saved.model,
+                "saved_at": saved.saved_at,
+                "file": filename,
+                "stored_messages": len(saved.messages),
+                "retained_turns": len(saved.retained_turn_starts()),
+            })
+        (staging / "index.json").write_text(
+            json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        )
+        staging.replace(destination)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return records
