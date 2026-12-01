@@ -73,14 +73,14 @@ _local.cwd = running
 
 ## 子 agent：给自己开一个分身
 
-`agent` 工具（`corecoder/tools/agent.py`，224 行）解决的是另一个问题。有些子任务很重，比如「把这个陌生代码库摸一遍，告诉我认证是怎么实现的」。这种活如果让主 agent 自己干，它得读一大堆文件、跑一堆搜索，这些中间过程全堆进主对话的窗口，等它摸清楚了，窗口也被探索垃圾塞得差不多了，真正的任务反而没空间了。
+`agent` 工具（`corecoder/tools/agent.py`，244 行）解决的是另一个问题。有些子任务很重，比如「把这个陌生代码库摸一遍，告诉我认证是怎么实现的」。这种活如果让主 agent 自己干，它得读一大堆文件、跑一堆搜索，这些中间过程全堆进主对话的窗口，等它摸清楚了，窗口也被探索垃圾塞得差不多了，真正的任务反而没空间了。
 
 子 agent 的思路是：派一个有独立上下文的分身去干这件重活，它在自己的窗口里折腾，干完只把一个精简结论交回来。主 agent 的窗口始终干净，只多了一句「认证是这么实现的」。
 
-单个任务的调用保持不变，命名任务列表在同一个工具上加了有界 fan-out：
+单个任务的调用保持不变，命名任务列表在同一个工具上加了有界 fan-out。默认 `coder` 保留父 agent 的工具，传入 `mode="research"` 或在某个 worker 上单独指定它，则只留下只读工具，限制直接发生在工具集合里。
 
 ```python
-def execute(self, task=None, tasks=None):
+def execute(self, task=None, tasks=None, mode="coder"):
     if (task is None) == (tasks is None):
         return "Error: provide exactly one of 'task' or 'tasks'"
     work = [{"name": "researcher", "task": "inspect"}, {"name": "reviewer", "task": "check"}]

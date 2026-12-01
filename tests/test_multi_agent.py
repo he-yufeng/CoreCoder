@@ -277,3 +277,66 @@ def test_permission_prompt_is_serialized_for_agent_workers():
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda _: permission.check("write_file", {}), range(4)))
     assert maximum == 1
+
+
+def test_research_mode_exposes_only_read_only_tools(monkeypatch, tmp_path):
+    from corecoder.tools.write import WriteFileTool
+
+    agent_tool = AgentTool()
+    Agent(llm=LLM.__new__(LLM), tools=[agent_tool, TodoWriteTool(), WriteFileTool()])
+    target = tmp_path / "must-not-exist.txt"
+    captured = {}
+
+    def fake_chat(self, text, **kwargs):
+        captured["tools"] = {tool.name for tool in self.tools}
+        captured["write_result"] = self._exec_tool(
+            SimpleNamespace(
+                id="write-1",
+                name="write_file",
+                arguments={"path": str(target), "content": "not allowed"},
+            )
+        )
+        return "done"
+
+    monkeypatch.setattr(Agent, "chat", fake_chat)
+    assert agent_tool.execute(task="inspect", mode="research") == "[Sub-agent completed]\ndone"
+    assert captured["tools"] == {"todo_write"}
+    assert "unknown tool 'write_file'" in captured["write_result"]
+    assert not target.exists()
+
+
+def test_coder_default_and_mixed_team_preserve_tool_boundaries(monkeypatch):
+    from corecoder.tools.write import WriteFileTool
+
+    agent_tool = AgentTool()
+    Agent(llm=LLM.__new__(LLM), tools=[agent_tool, TodoWriteTool(), WriteFileTool()])
+    children = {}
+
+    def fake_chat(self, text, **kwargs):
+        role = text.split("\n", 1)[0].removeprefix("You are ").removesuffix(".")
+        children[role] = {tool.name for tool in self.tools}
+        return f"{role} done"
+
+    monkeypatch.setattr(Agent, "chat", fake_chat)
+    agent_tool.execute(
+        tasks=[
+            {"name": "researcher", "task": "inspect", "mode": "research"},
+            {"name": "implementer", "task": "fix"},
+        ]
+    )
+    assert children["researcher"] == {"todo_write"}
+    assert children["implementer"] == {"todo_write", "write_file"}
+
+
+def test_agent_mode_schema_and_validation(monkeypatch):
+    schema = AgentTool().schema()["function"]["parameters"]
+    assert schema["properties"]["mode"]["enum"] == ["coder", "research"]
+    assert schema["properties"]["tasks"]["items"]["properties"]["mode"]["enum"] == ["coder", "research"]
+
+    def unexpected_chat(self, text, **kwargs):
+        raise AssertionError("invalid mode must not spawn")
+
+    monkeypatch.setattr(Agent, "chat", unexpected_chat)
+    _, tool, _ = parent_agent()
+    assert tool.execute(task="inspect", mode="writer").startswith("Error:")
+    assert tool.execute(tasks=[{"task": "inspect", "mode": "writer"}]).startswith("Error:")

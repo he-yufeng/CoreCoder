@@ -34,6 +34,12 @@ class AgentTool(Tool):
                 "type": "string",
                 "description": "What one sub-agent should accomplish",
             },
+            "mode": {
+                "type": "string",
+                "description": "Default worker capabilities: coder keeps the parent tools, research allows only read-only tools",
+                "enum": ["coder", "research"],
+                "default": "coder",
+            },
             "tasks": {
                 "type": "array",
                 "description": "Independent tasks to run concurrently and report in input order",
@@ -47,6 +53,11 @@ class AgentTool(Tool):
                         "task": {
                             "type": "string",
                             "description": "What this worker should accomplish",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "description": "Worker capabilities, overriding the team default",
+                            "enum": ["coder", "research"],
                         },
                         "depends_on": {
                             "type": "array",
@@ -67,9 +78,10 @@ class AgentTool(Tool):
     # set by Agent.__init__ after construction
     _parent_agent = None
 
-    def _new_subagent(self):
+    def _new_subagent(self, mode="coder"):
         # import here to avoid circular dep
         from ..agent import Agent
+        from ..permissions import Permission
         from .todo import TodoWriteTool
 
         parent = self._parent_agent
@@ -77,6 +89,8 @@ class AgentTool(Tool):
         for original in parent.tools:
             if original.name == "agent":
                 continue  # no recursive agents
+            if mode == "research" and original.name not in Permission.READ_ONLY:
+                continue
             tool = copy.copy(original)
             if isinstance(tool, TodoWriteTool):
                 tool._tasks = []
@@ -137,7 +151,7 @@ class AgentTool(Tool):
                 prompt += "\n\nCompleted upstream reports:\n" + "\n\n".join(
                     f"### {dependency}\n{report}" for dependency, report in dependency_reports.items()
                 )
-            result = self._new_subagent().chat(prompt)
+            result = self._new_subagent(item.get("mode", "coder")).chat(prompt)
             if len(result) > 5000:
                 result = result[:4500] + "\n... (sub-agent output truncated)"
             return result
@@ -146,16 +160,18 @@ class AgentTool(Tool):
         finally:
             set_tracked_cwd(previous)
 
-    def execute(self, task: str | None = None, tasks: list[dict] | None = None) -> str:
+    def execute(self, task: str | None = None, tasks: list[dict] | None = None, mode: str = "coder") -> str:
         if self._parent_agent is None:
             return "Error: agent tool not initialized (no parent agent)"
         if (task is None) == (tasks is None):
             return "Error: provide exactly one of 'task' or 'tasks'"
+        if not isinstance(mode, str) or mode not in {"coder", "research"}:
+            return f"Error: invalid mode {mode!r}; expected 'coder' or 'research'"
 
         if task is not None:
             if not isinstance(task, str) or not task.strip():
                 return "Error: task must be a non-empty string"
-            work = [{"task": task}]
+            work = [{"task": task, "mode": mode}]
         else:
             if not isinstance(tasks, list) or not 1 <= len(tasks) <= _MAX_TEAM_SIZE:
                 return f"Error: tasks must contain 1 to {_MAX_TEAM_SIZE} workers"
@@ -163,15 +179,19 @@ class AgentTool(Tool):
             for i, item in enumerate(tasks, 1):
                 prompt = item.get("task") if isinstance(item, dict) else None
                 name = item.get("name") if isinstance(item, dict) else None
+                worker_mode = item.get("mode", mode) if isinstance(item, dict) else None
                 if not isinstance(prompt, str) or not prompt.strip():
                     return f"Error: task {i} needs a non-empty 'task' string"
                 if name is not None and (not isinstance(name, str) or not name.strip()):
                     return f"Error: task {i} needs a non-empty 'name' when provided"
+                if not isinstance(worker_mode, str) or worker_mode not in {"coder", "research"}:
+                    return f"Error: task {i} has invalid mode {worker_mode!r}; expected 'coder' or 'research'"
                 work.append(
                     {
                         "task": prompt,
                         "name": name.strip() if name else f"agent-{i}",
                         "depends_on": item.get("depends_on", []),
+                        "mode": worker_mode,
                     }
                 )
 
