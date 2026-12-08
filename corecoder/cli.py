@@ -29,6 +29,7 @@ from .session import (
     list_sessions,
     read_session,
     save_session,
+    set_session_pinned,
 )
 from .tools import ALL_TOOLS
 
@@ -61,10 +62,13 @@ def _parse_args():
     sessions.add_argument("--export-all-sessions", metavar="DIR", help="Export all retained dialogues and an index into a new directory")
     sessions.add_argument("--fork-session", metavar="ID", help="Create a session before a retained turn, offline")
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
+    sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
+    sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions or --export-all-sessions to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
+    p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
@@ -72,6 +76,8 @@ def _parse_args():
         p.error("--context requires --inspect-session")
     if args.search_content and not (args.list_sessions or "").strip():
         p.error("--search-content requires --list-sessions QUERY")
+    if args.pinned and args.list_sessions is None:
+        p.error("--pinned requires --list-sessions")
     if args.json and args.list_sessions is None and args.inspect_session is None:
         p.error("--json requires --list-sessions or --inspect-session")
     if args.here and args.list_sessions is None and args.export_all_sessions is None:
@@ -88,16 +94,20 @@ def _parse_args():
             ("--export-all-sessions", args.export_all_sessions is not None),
             ("--fork-session", args.fork_session is not None),
             ("--compare-sessions", args.compare_sessions is not None),
+            ("--pin-session", args.pin_session is not None),
+            ("--unpin-session", args.unpin_session is not None),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
     return args
 
 
-def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False):
-    sessions = list_sessions(query, cwd=cwd, search_content=search_content)
+def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False, pinned: bool = False):
+    sessions = list_sessions(query, cwd=cwd, search_content=search_content, pinned=pinned)
     if not sessions:
-        if cwd is not None:
+        if pinned:
+            message = "No saved sessions match."
+        elif cwd is not None:
             message = "No saved sessions match in this directory."
         else:
             message = "No saved sessions match." if query.strip() else "No saved sessions."
@@ -137,12 +147,23 @@ def _require_saved_session(session_id: str) -> SavedSession:
 def main():
     args = _parse_args()
 
+    if args.pin_session is not None or args.unpin_session is not None:
+        session_id = args.pin_session if args.pin_session is not None else args.unpin_session
+        saved = _require_saved_session(session_id)
+        try:
+            set_session_pinned(saved.session_id, args.pin_session is not None)
+        except OSError:
+            err_console.print("Could not update the session pin.", style="red")
+            raise SystemExit(1) from None
+        console.print(f"{'Pinned' if args.pin_session is not None else 'Unpinned'} session: {saved.session_id}", markup=False)
+        return
+
     if args.list_sessions is not None:
         cwd = Path.cwd() if args.here else None
         if args.json:
-            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content)))
+            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)))
         else:
-            _show_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content)
+            _show_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)
         return
 
     if args.inspect_session is not None:
@@ -278,6 +299,8 @@ def main():
         return
 
     # interactive REPL
+    if saved is not None:
+        agent.session_id = saved.session_id
     _repl(agent, config)
 
 
@@ -324,7 +347,9 @@ def _run_once(agent: Agent, prompt: str):
     print()
 
 
-def _repl(agent: Agent, config: Config):
+def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
+    if session_id is None:
+        session_id = getattr(agent, "session_id", None)
     """Interactive read-eval-print loop."""
     cwd = Path.cwd()
     perm = agent.permission
@@ -380,6 +405,7 @@ def _repl(agent: Agent, config: Config):
             continue
         if user_input == "/reset":
             agent.reset()
+            session_id = None
             console.print("[yellow]Conversation reset.[/yellow]")
             continue
         if user_input == "/plan":
@@ -429,9 +455,20 @@ def _repl(agent: Agent, config: Config):
                 console.print(f"[dim]Nothing to compress ({before} tokens, {len(agent.messages)} messages)[/dim]")
             continue
         if user_input == "/save":
-            sid = save_session(agent.messages, config.model, cwd=str(cwd))
-            console.print(f"[green]Session saved: {sid}[/green]")
-            console.print(f"Resume with: corecoder -r {sid}")
+            session_id = save_session(agent.messages, config.model, cwd=str(cwd))
+            console.print(f"[green]Session saved: {session_id}[/green]")
+            console.print(f"Resume with: corecoder -r {session_id}")
+            continue
+        if user_input in ("/pin", "/unpin"):
+            if session_id is None:
+                console.print("[dim]No saved session. Use /save first.[/dim]")
+                continue
+            try:
+                set_session_pinned(session_id, user_input == "/pin")
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]Could not update the session pin: {exc}[/red]", markup=False)
+                continue
+            console.print(f"{'Pinned' if user_input == '/pin' else 'Unpinned'} session: {session_id}", markup=False)
             continue
         if user_input == "/diff":
             from .tools.edit import _changed_files
@@ -449,8 +486,14 @@ def _repl(agent: Agent, config: Config):
             if left:
                 console.print(f"[dim]{left} more checkpoint(s) on the stack.[/dim]")
             continue
-        if user_input in ("/sessions", "/sessions --here"):
-            _show_sessions(cwd=cwd if user_input == "/sessions --here" else None)
+        if user_input in (
+            "/sessions", "/sessions --here", "/sessions --pinned",
+            "/sessions --here --pinned", "/sessions --pinned --here",
+        ):
+            _show_sessions(
+                cwd=cwd if "--here" in user_input else None,
+                pinned="--pinned" in user_input,
+            )
             continue
         if user_input == "/mcp" or user_input.startswith("/mcp "):
             _mcp(user_input[4:].strip())
@@ -537,7 +580,8 @@ def _show_help():
         "  /undo          Revert the most recent file change\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
-        "  /sessions      List saved sessions; /sessions --here filters by directory\n"
+        "  /pin           Pin the saved session; /unpin removes the pin\n"
+        "  /sessions      List saved sessions; filter with --here or --pinned\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"
         "  quit           Exit CoreCoder\n"
         "\n"

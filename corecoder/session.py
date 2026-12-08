@@ -51,8 +51,19 @@ def save_session(messages: list[dict], model: str, session_id: str | None = None
     return _write_session(messages, model, _normalize_session_id(session_id), create_only=False, cwd=cwd)
 
 
-def _write_session(messages: list[dict], model: str, session_id: str, *, create_only: bool, cwd: str | None) -> str:
+def _write_session(
+    messages: list[dict], model: str, session_id: str, *, create_only: bool, cwd: str | None,
+    pinned_at: str | None = None, preserve_pinned: bool = True,
+) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
+    if preserve_pinned and not create_only:
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = {}
+        if isinstance(existing, dict) and isinstance(existing.get("pinned_at"), str):
+            pinned_at = existing["pinned_at"]
     data = {
         "id": session_id,
         "model": model,
@@ -61,8 +72,9 @@ def _write_session(messages: list[dict], model: str, session_id: str, *, create_
     }
     if cwd:
         data["cwd"] = cwd
+    if pinned_at:
+        data["pinned_at"] = pinned_at
 
-    path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     staged = None
     try:
@@ -95,6 +107,7 @@ class SavedSession:
     saved_at: str
     messages: list[dict]
     cwd: str | None = None
+    pinned_at: str | None = None
 
     def retained_turn_starts(self) -> list[int]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
@@ -158,10 +171,22 @@ def read_session(session_id: str) -> SavedSession:
 
     saved_at = data.get("saved_at")
     cwd = data.get("cwd")
+    pinned_at = data.get("pinned_at")
     return SavedSession(
         path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
         cwd if isinstance(cwd, str) else None,
+        pinned_at if isinstance(pinned_at, str) and pinned_at else None,
     )
+
+
+def set_session_pinned(session_id: str, pinned: bool) -> SavedSession:
+    saved = read_session(session_id)
+    pinned_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) if pinned else None
+    _write_session(
+        saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
+        pinned_at=pinned_at, preserve_pinned=False,
+    )
+    return read_session(saved.session_id)
 
 
 def load_session(session_id: str) -> tuple[list[dict], str] | None:
@@ -173,8 +198,11 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
     return saved.messages, saved.model
 
 
-def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False, limit: int | None = 20) -> list[dict]:
-    """List matching sessions, defaulting to the 20 most recent filenames."""
+def list_sessions(
+    query: str = "", *, cwd: Path | None = None, search_content: bool = False,
+    pinned: bool = False, limit: int | None = 20,
+) -> list[dict]:
+    """List matching sessions, with pinned sessions ahead of recent filenames."""
     query = query.strip().casefold()
     if search_content and not query:
         return []
@@ -185,6 +213,8 @@ def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: b
         try:
             saved = read_session(f.stem)
         except (ValueError, OSError):
+            continue
+        if pinned and not saved.pinned_at:
             continue
         if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
             continue
@@ -202,16 +232,16 @@ def list_sessions(query: str = "", *, cwd: Path | None = None, search_content: b
                     break
             if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview)):
                 continue
-        sessions.append({
+        sessions.append((saved.pinned_at is not None, f.stem, {
             "id": f.stem,
             "model": saved.model,
             "saved_at": saved.saved_at,
             "preview": preview,
-        })
-        if limit is not None and len(sessions) == limit:
-            break
+        }))
 
-    return sessions
+    sessions.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    records = [record for _, _, record in sessions]
+    return records[:limit] if limit is not None and limit > 0 else records
 
 
 def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
