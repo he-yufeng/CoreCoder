@@ -2,7 +2,7 @@
 
 The last two pieces covered the loop and the tools, the agent's hands and feet. This piece covers the brain's interface: how the model gets plugged in, how streaming output is handled, how to survive a provider acting up, and a question many tutorials skip but that you'll care about on day one after going live, namely how much this round actually cost.
 
-The file is `corecoder/llm.py`, 407 lines, the largest single file in the engine. It's large because it carries, on your behalf, all the inelegant parts of dealing with a real API.
+The file is `corecoder/llm.py`, 455 lines, the largest single file in the engine. It's large because it carries, on your behalf, all the inelegant parts of dealing with a real API.
 
 ## A bet: everyone looks like OpenAI
 
@@ -92,6 +92,7 @@ def _call_with_retry(self, params: dict, max_retries: int = 3):
     """Retry on transient errors with exponential backoff."""
     for attempt in range(max_retries):
         try:
+            self._check_budget()
             return self.client.chat.completions.create(**params)
         except (RateLimitError, APITimeoutError, APIConnectionError):
             if attempt == max_retries - 1:
@@ -112,7 +113,7 @@ The logic is classic exponential backoff: failures that are obviously transient,
 
 This retry logic is worth calling out specifically, because "a project this small surely has no room to bother with retries" is a natural misconception, and the truth is the opposite. Retry is not only present, it's thought through quite carefully, even defending with `getattr` against the base `APIError` possibly lacking a `status_code` attribute (different SDK versions have different exception hierarchies, and grabbing the attribute by force would blow up).
 
-CoreCoder also has an explicitly configured fallback chain. Set `CORECODER_FALLBACK_MODELS=gpt-5.4-mini,deepseek-chat` and, after the primary model exhausts its create-time transient retries, the next model gets the same request. A 400 is still a request error, not a reason to hide a bad configuration. A stream that has already started is retried only on the same model, never replayed through another one. The CLI reports the selected fallback on stderr, and embedders can use the optional `on_fallback` callback. A hard dollar budget remains an extension point: the chain adds resilience without guessing provider-specific substitution policy on its own.
+CoreCoder also has an explicitly configured fallback chain. Set `CORECODER_FALLBACK_MODELS=gpt-5.4-mini,deepseek-chat` and, after the primary model exhausts its create-time transient retries, the next model gets the same request. A 400 is still a request error, not a reason to hide a bad configuration. A stream that has already started is retried only on the same model, never replayed through another one. The CLI reports the selected fallback on stderr, and embedders can use the optional `on_fallback` callback. The budget gate lives in the same layer. Set `CORECODER_MAX_COST_USD` and every request checks reported usage first; a budgeted shared LLM serializes calls so sub-agents cannot race past the check. A completed response may cross the ceiling, but the next call raises `BudgetExceededError`. Usage without a price blocks later calls until `pricing.json` supplies one. The chain adds resilience without guessing provider-specific substitution policy on its own.
 
 There's also an easily overlooked coordination detail. `stream_options` is an OpenAI extension that some providers don't recognize and answer with a 400. CoreCoder handles it like this:
 
@@ -184,7 +185,7 @@ Of course this is only an estimate; the price table goes stale, and cache discou
 
 ## Where config comes from
 
-Finally, a thread through `config.py` (61 lines). It reads config from environment variables with a sensible priority:
+Finally, a thread through `config.py` (77 lines). It reads config from environment variables with a sensible priority:
 
 ```python
 api_key = (
@@ -202,7 +203,7 @@ The dedicated variable wins, then it falls back to the generic `OPENAI_API_KEY`,
 - The bet that "most providers are OpenAI-compatible" lets the whole provider layer thin out to a single wrapper over the openai SDK, and switching providers is two environment variables.
 - In streaming output, tool-call arguments arrive in fragments, to be accumulated by index then `json.loads`-ed, and bad data must degrade gracefully.
 - Retry belongs in the provider layer, not stuffed into the main loop. Exponential backoff retries only transient failures and 5xx, never 4xx.
-- CoreCoder combines exponential backoff with an opt-in fallback chain, but only switches models before streaming begins. A hard dollar budget remains an extension point.
+- CoreCoder combines exponential backoff with an opt-in fallback chain, but only switches models before streaming begins. The budget gate stops later calls without presenting local estimates as provider invoices.
 - Cost estimation returns `None` for an unknown model rather than inventing a falsely precise number. Honesty beats looking good.
 
 Next piece, we face the agent's hardest physical constraint: the context window is only so big, and how a long task fits inside it.

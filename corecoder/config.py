@@ -1,5 +1,6 @@
 """Configuration - env vars and defaults."""
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,19 @@ def _load_dotenv():
     load_dotenv(env_path, override=False)
 
 
+def _optional_budget():
+    raw = os.getenv("CORECODER_MAX_COST_USD")
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError("CORECODER_MAX_COST_USD must be a non-negative finite number") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("CORECODER_MAX_COST_USD must be a non-negative finite number")
+    return value
+
+
 @dataclass
 class Config:
     model: str = "gpt-5.5"
@@ -33,6 +47,7 @@ class Config:
     max_context_tokens: int = 128_000
     provider: str = "openai"
     fallback_models: tuple[str, ...] = ()
+    max_cost_usd: float | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -58,4 +73,5 @@ class Config:
                 for model in os.getenv("CORECODER_FALLBACK_MODELS", "").split(",")
                 if model.strip()
             ),
+            max_cost_usd=_optional_budget(),
         )
