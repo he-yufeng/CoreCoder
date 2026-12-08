@@ -97,6 +97,31 @@ def main():
             "stored_messages": 3, "retained_turns": 2,
         }
         assert original.read_bytes() == before
+        pinned_fixture = sessions / "pinned-session.json"
+        pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
+        pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
+                             capture_output=True, text=True, check=True, timeout=20)
+        assert pin.stdout.strip() == "Pinned session: pinned-session" and not pin.stderr
+        pinned_catalog = subprocess.run(
+            [cli, "--list-sessions", "--pinned", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(pinned_catalog.stdout) == [
+            {
+                "id": "pinned-session", "model": "fixture-model",
+                "saved_at": json.loads(pinned_fixture.read_text(encoding="utf-8"))["saved_at"],
+                "preview": "",
+            },
+        ]
+        unpin = subprocess.run([cli, "--unpin-session", "pinned-session"], cwd=work, env=env,
+                               capture_output=True, text=True, check=True, timeout=20)
+        assert unpin.stdout.strip() == "Unpinned session: pinned-session" and not unpin.stderr
+        empty_pins = subprocess.run(
+            [cli, "--list-sessions", "--pinned", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(empty_pins.stdout) == []
+        assert "pinned_at" not in json.loads(pinned_fixture.read_text(encoding="utf-8"))
         forked = subprocess.run([cli, "--fork-session", "wheel-session", "--before-turn", "2"], cwd=work, env=env,
                                  capture_output=True, text=True, check=True, timeout=20)
         assert forked.stdout.startswith("Forked session: ") and not forked.stderr
@@ -155,11 +180,11 @@ def main():
             capture_output=True, text=True, check=True, timeout=20,
         )
         index = json.loads((backup / "index.json").read_text(encoding="utf-8"))
-        assert {row["id"] for row in index} == {"wheel-session", "project-session", "dialogue", fork_id}
+        assert {row["id"] for row in index} == {"wheel-session", "project-session", "dialogue", "pinned-session", fork_id}
         assert all((backup / row["file"]).is_file() for row in index)
         assert "Visible answer" in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
-        assert "Exported 4 sessions" in exported_all.stdout and not exported_all.stderr
+        assert "Exported 5 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
@@ -185,6 +210,8 @@ def main():
                       "consoleExit": help_result.returncode, "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
+                      "sessionPinExit": pin.returncode, "sessionPinnedCatalogExit": pinned_catalog.returncode,
+                      "sessionUnpinExit": unpin.returncode, "sessionEmptyPinsExit": empty_pins.returncode,
                       "invalidSessionExit": invalid.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
