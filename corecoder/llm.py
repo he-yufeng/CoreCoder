@@ -18,6 +18,10 @@ from pathlib import Path
 from openai import APIConnectionError, APIError, APITimeoutError, BadRequestError, OpenAI, RateLimitError
 
 
+class BudgetExceededError(RuntimeError):
+    """No further provider call is allowed by the estimated-cost budget."""
+
+
 @dataclass
 class ToolCall:
     id: str
@@ -130,17 +134,20 @@ class LLM:
         base_url: str | None = None,
         fallback_models: list[str] | tuple[str, ...] | None = None,
         on_fallback=None,
+        max_cost_usd: float | None = None,
         **kwargs,
     ):
         self.model = model
         self.client = OpenAI(api_key=api_key, base_url=base_url)
         self.fallback_models = tuple(dict.fromkeys(m.strip() for m in fallback_models or () if m.strip()))
         self.on_fallback = on_fallback
+        self.max_cost_usd = max_cost_usd
         self.extra = kwargs  # temperature, max_tokens, etc.
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self._usage_by_model: dict[str, list[int]] = {}
         self._usage_lock = threading.Lock()
+        self._budget_lock = threading.RLock()
 
     @property
     def estimated_cost(self) -> float | None:
@@ -166,6 +173,23 @@ class LLM:
             cost += prompt_tokens * input_rate / 1_000_000 + completion_tokens * output_rate / 1_000_000
         return cost
 
+    def _check_budget(self):
+        budget = getattr(self, "max_cost_usd", None)
+        if budget is None:
+            return
+        cost = self.estimated_cost
+        if cost is None:
+            if self.total_prompt_tokens or self.total_completion_tokens:
+                raise BudgetExceededError(
+                    f"Estimated-cost budget ${budget:.6f} cannot be checked because pricing "
+                    "is missing for recorded model usage; add the model to pricing.json."
+                )
+            return
+        if cost >= budget:
+            raise BudgetExceededError(
+                f"Estimated cost ${cost:.6f} has reached the budget ${budget:.6f}; no further model calls are allowed."
+            )
+
     @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
         if isinstance(exc, (RateLimitError, APITimeoutError, APIConnectionError)):
@@ -185,6 +209,25 @@ class LLM:
                 params.pop("stream_options")
 
     def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        on_token=None,
+        on_reasoning=None,
+    ) -> LLMResponse:
+        """Stream one response, enforcing the optional estimated-cost budget."""
+        if getattr(self, "max_cost_usd", None) is None:
+            return self._chat(messages, tools, on_token, on_reasoning)
+        lock = getattr(self, "_budget_lock", None)
+        if lock is None:
+            lock = self._budget_lock = threading.RLock()
+        # A shared LLM may serve several sub-agents. Keep the check, request and
+        # usage accounting in one critical section when a budget is configured.
+        with lock:
+            self._check_budget()
+            return self._chat(messages, tools, on_token, on_reasoning)
+
+    def _chat(
         self,
         messages: list[dict],
         tools: list[dict] | None = None,
@@ -330,6 +373,7 @@ class LLM:
         """Retry on transient errors with exponential backoff."""
         for attempt in range(max_retries):
             try:
+                self._check_budget()
                 return self.client.chat.completions.create(**params)
             except (RateLimitError, APITimeoutError, APIConnectionError):
                 if attempt == max_retries - 1:
@@ -365,6 +409,7 @@ class LiteLLM(LLM):
         base_url: str | None = None,
         fallback_models: list[str] | tuple[str, ...] | None = None,
         on_fallback=None,
+        max_cost_usd: float | None = None,
         **kwargs,
     ):
         # skip LLM.__init__ which creates an OpenAI client
@@ -373,11 +418,13 @@ class LiteLLM(LLM):
         self.base_url = base_url
         self.fallback_models = tuple(dict.fromkeys(m.strip() for m in fallback_models or () if m.strip()))
         self.on_fallback = on_fallback
+        self.max_cost_usd = max_cost_usd
         self.extra = kwargs
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self._usage_by_model: dict[str, list[int]] = {}
         self._usage_lock = threading.Lock()
+        self._budget_lock = threading.RLock()
 
     @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
@@ -399,6 +446,7 @@ class LiteLLM(LLM):
 
         for attempt in range(max_retries):
             try:
+                self._check_budget()
                 return litellm.completion(**params)
             except Exception as e:
                 if self._is_transient_error(e) and attempt < max_retries - 1:
