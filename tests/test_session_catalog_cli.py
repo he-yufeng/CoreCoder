@@ -86,6 +86,89 @@ def test_context_option_is_only_valid_for_session_inspection(isolated_sessions, 
     assert error.value.code == 2 and "--context requires --inspect-session" in capsys.readouterr().err
 
 
+def _file_activity_history():
+    return [
+        {"role": "user", "content": "please fix"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "dup", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"file_path": "src/中文.py"})}},
+            {"id": "w1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"file_path": "./out.txt"})}},
+            {"id": "b1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "ls"})}},
+            {"id": "bad", "type": "function", "function": {"name": "edit_file", "arguments": "not json"}},
+            {"id": "empty", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"file_path": ""})}},
+            {"type": "function", "function": {"name": "edit_file", "arguments": json.dumps({"file_path": "README.md"})}},
+        ]},
+        {"role": "tool", "tool_call_id": "dup", "content": "private refusal"},
+        {"role": "tool", "tool_call_id": "w1", "content": "private write reply"},
+        {"role": "tool", "tool_call_id": "dup", "content": "private duplicate reply"},
+        {"role": "tool", "tool_call_id": "b1", "content": "private bash output"},
+        {"role": "user", "content": "next"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "dup", "type": "function", "function": {"name": "edit_file", "arguments": json.dumps({"file_path": "src/中文.py"})}},
+        ]},
+        {"role": "tool", "tool_call_id": "dup", "content": "private second reply"},
+        {"role": "user", "content": "after"},
+        {"role": "tool", "tool_call_id": "w1", "content": "private late reply"},
+    ]
+
+
+def test_inspect_file_activity_counts_requests_and_batch_replies(isolated_sessions, monkeypatch, capsys):
+    session.save_session(_file_activity_history(), "fixture-model", "activity")
+    path = isolated_sessions / "activity.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "activity", "--file-activity", "--json"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == "" and "private" not in output.out
+    report = json.loads(output.out)
+    assert report["stored_messages"] == len(_file_activity_history()) and report["retained_turns"] == 3
+    assert report["file_activity"] == [
+        {"file_path": "./out.txt", "tool": "write_file", "requests": 1, "recorded_replies": 1},
+        {"file_path": "README.md", "tool": "edit_file", "requests": 1, "recorded_replies": 0},
+        {"file_path": "src/中文.py", "tool": "edit_file", "requests": 1, "recorded_replies": 1},
+        {"file_path": "src/中文.py", "tool": "read_file", "requests": 1, "recorded_replies": 1},
+    ]
+    assert path.read_bytes() == before
+
+
+def test_inspect_file_activity_text_is_offline_and_escaped(isolated_sessions, monkeypatch, capsys):
+    history = _file_activity_history()
+    history[1]["tool_calls"][0]["function"]["arguments"] = json.dumps({"file_path": "line\nbreak.py"})
+    session.save_session(history, "fixture-model", "escaped")
+    path = isolated_sessions / "escaped.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "escaped", "--file-activity"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    lines = output.out.splitlines()
+    assert "line\\nbreak.py" in output.out and "\nbreak.py" not in output.out
+    assert any('read_file "line\\nbreak.py": 1 request, 1 recorded reply' in line for line in lines)
+    assert any('write_file "./out.txt": 1 request, 1 recorded reply' in line for line in lines)
+    assert "private" not in output.out and "dup" not in output.out
+    assert not any("b1" in line or "bash" in line for line in lines)
+    assert path.read_bytes() == before
+
+
+def test_inspect_file_activity_empty_report(isolated_sessions, monkeypatch, capsys):
+    session.save_session([{"role": "user", "content": "no tools"}, {"role": "assistant", "content": "answer"}],
+                         "fixture-model", "quiet")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "quiet", "--file-activity", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["file_activity"] == []
+
+
+@pytest.mark.parametrize("other", [[], ["--list-sessions"], ["--resume", "old"]])
+def test_file_activity_option_is_only_valid_for_session_inspection(isolated_sessions, monkeypatch, capsys, other):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--file-activity", *other])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2 and "--file-activity requires --inspect-session" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("left_tail,right_tail,shared,difference", [
     ([], [], 1, None),
     ([{"role": "assistant", "content": "private left"}], [], 1, None),

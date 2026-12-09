@@ -167,6 +167,71 @@ def common_message_prefix(left: list[dict], right: list[dict]) -> int:
     return min(len(left), len(right))
 
 
+_FILE_TOOLS = frozenset({"read_file", "write_file", "edit_file"})
+
+
+@dataclass(frozen=True)
+class FileActivity:
+    """One stored file-tool request target and how many replies were saved."""
+
+    file_path: str
+    tool: str
+    requests: int
+    recorded_replies: int
+
+
+def file_activity(messages: list[dict]) -> list[FileActivity]:
+    """Summarize stored file-tool requests without opening the paths or their replies.
+
+    Only the top-level file_path of read_file, write_file and edit_file is used.
+    A reply counts when a tool message with the same call ID follows the assistant
+    message before another role; a saved reply can be a refusal or an error, so it
+    never proves the file changed. Tool output, other arguments and mangled records
+    are ignored.
+    """
+    counts: dict[tuple[str, str], list[int]] = {}
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+        if not isinstance(calls, list):
+            index += 1
+            continue
+        valid = []
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict) or function.get("name") not in _FILE_TOOLS:
+                continue
+            raw = function.get("arguments")
+            try:
+                arguments = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                arguments = None
+            path = arguments.get("file_path") if isinstance(arguments, dict) else None
+            if not isinstance(path, str) or not path:
+                continue
+            tool = function["name"]
+            counts.setdefault((path, tool), [0, 0])[0] += 1
+            valid.append((path, tool, call.get("id") if isinstance(call.get("id"), str) else None))
+        reply_ids = set()
+        probe = index + 1
+        while probe < len(messages) and messages[probe].get("role") == "tool":
+            call_id = messages[probe].get("tool_call_id")
+            if isinstance(call_id, str):
+                reply_ids.add(call_id)
+            probe += 1
+        for path, tool, call_id in valid:
+            if call_id is not None and call_id in reply_ids:
+                counts[(path, tool)][1] += 1
+        index = probe
+    return [
+        FileActivity(path, tool, requests, replies)
+        for (path, tool), (requests, replies) in sorted(counts.items())
+    ]
+
+
 class SessionFormatError(ValueError):
     """A readable file does not contain a session."""
 
