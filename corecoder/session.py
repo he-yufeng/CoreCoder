@@ -21,6 +21,16 @@ from .context import ContextManager
 SESSIONS_DIR = Path.home() / ".corecoder" / "sessions"
 _SAFE_SESSION_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MAX_SESSION_ID_LEN = 100  # keep filenames comfortably under the OS limit
+_MAX_SESSION_TITLE_LEN = 120
+
+
+def _validate_session_title(title: str) -> str | None:
+    title = title.strip()
+    if not title:
+        return None
+    if len(title) > _MAX_SESSION_TITLE_LEN or not title.isprintable():
+        raise ValueError("Invalid session title: use at most 120 printable characters on one line.")
+    return title
 
 
 def _normalize_session_id(session_id: str | None) -> str:
@@ -54,16 +64,23 @@ def save_session(messages: list[dict], model: str, session_id: str | None = None
 def _write_session(
     messages: list[dict], model: str, session_id: str, *, create_only: bool, cwd: str | None,
     pinned_at: str | None = None, preserve_pinned: bool = True,
+    title: str | None = None, preserve_title: bool = True,
 ) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
-    if preserve_pinned and not create_only:
+    if (preserve_pinned or preserve_title) and not create_only:
         try:
             existing = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             existing = {}
-        if isinstance(existing, dict) and isinstance(existing.get("pinned_at"), str):
-            pinned_at = existing["pinned_at"]
+        if isinstance(existing, dict):
+            if preserve_pinned and isinstance(existing.get("pinned_at"), str):
+                pinned_at = existing["pinned_at"]
+            if preserve_title and isinstance(existing.get("title"), str):
+                try:
+                    title = _validate_session_title(existing["title"])
+                except ValueError:
+                    title = None
     data = {
         "id": session_id,
         "model": model,
@@ -74,6 +91,8 @@ def _write_session(
         data["cwd"] = cwd
     if pinned_at:
         data["pinned_at"] = pinned_at
+    if title:
+        data["title"] = title
 
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     staged = None
@@ -108,6 +127,7 @@ class SavedSession:
     messages: list[dict]
     cwd: str | None = None
     pinned_at: str | None = None
+    title: str | None = None
 
     def retained_turn_starts(self) -> list[int]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
@@ -172,10 +192,18 @@ def read_session(session_id: str) -> SavedSession:
     saved_at = data.get("saved_at")
     cwd = data.get("cwd")
     pinned_at = data.get("pinned_at")
+    raw_title = data.get("title")
+    title = None
+    if isinstance(raw_title, str):
+        try:
+            title = _validate_session_title(raw_title)
+        except ValueError:
+            pass
     return SavedSession(
         path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
         cwd if isinstance(cwd, str) else None,
         pinned_at if isinstance(pinned_at, str) and pinned_at else None,
+        title,
     )
 
 
@@ -185,6 +213,16 @@ def set_session_pinned(session_id: str, pinned: bool) -> SavedSession:
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
         pinned_at=pinned_at, preserve_pinned=False,
+    )
+    return read_session(saved.session_id)
+
+
+def set_session_title(session_id: str, title: str) -> SavedSession:
+    title = _validate_session_title(title)
+    saved = read_session(session_id)
+    _write_session(
+        saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
+        pinned_at=saved.pinned_at, preserve_pinned=False, title=title, preserve_title=False,
     )
     return read_session(saved.session_id)
 
@@ -230,14 +268,17 @@ def list_sessions(
                 if message["role"] == "user" and isinstance(content, str) and content:
                     preview = content[:80]
                     break
-            if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview)):
+            if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview, saved.title or "")):
                 continue
-        sessions.append((saved.pinned_at is not None, f.stem, {
-            "id": f.stem,
+        record = {"id": f.stem}
+        if saved.title is not None:
+            record["title"] = saved.title
+        record.update({
             "model": saved.model,
             "saved_at": saved.saved_at,
             "preview": preview,
-        }))
+        })
+        sessions.append((saved.pinned_at is not None, f.stem, record))
 
     sessions.sort(key=lambda item: (item[0], item[1]), reverse=True)
     records = [record for _, _, record in sessions]

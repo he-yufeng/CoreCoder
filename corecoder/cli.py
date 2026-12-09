@@ -30,6 +30,7 @@ from .session import (
     read_session,
     save_session,
     set_session_pinned,
+    set_session_title,
 )
 from .tools import ALL_TOOLS
 
@@ -64,6 +65,8 @@ def _parse_args():
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
     sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
+    sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
+    p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions or --export-all-sessions to this directory")
@@ -72,6 +75,8 @@ def _parse_args():
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
+    if (args.rename_session is None) != (args.title is None):
+        p.error("--rename-session and --title must be used together")
     if args.context and args.inspect_session is None:
         p.error("--context requires --inspect-session")
     if args.search_content and not (args.list_sessions or "").strip():
@@ -96,6 +101,7 @@ def _parse_args():
             ("--compare-sessions", args.compare_sessions is not None),
             ("--pin-session", args.pin_session is not None),
             ("--unpin-session", args.unpin_session is not None),
+            ("--rename-session", args.rename_session is not None),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
@@ -113,7 +119,8 @@ def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: 
             message = "No saved sessions match." if query.strip() else "No saved sessions."
         console.print(message, style="dim")
     for s in sessions:
-        console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {s['preview']}", markup=False)
+        title = f"{s['title']} | " if s.get("title") else ""
+        console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {title}{s['preview']}", markup=False)
 
 
 def _show_context(usage: dict, context: ContextManager | None = None):
@@ -147,6 +154,22 @@ def _require_saved_session(session_id: str) -> SavedSession:
 def main():
     args = _parse_args()
 
+    if args.rename_session is not None:
+        saved = _require_saved_session(args.rename_session)
+        try:
+            saved = set_session_title(saved.session_id, args.title)
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        except OSError:
+            err_console.print("Could not update the session title.", style="red")
+            raise SystemExit(1) from None
+        if saved.title is None:
+            console.print(f"Removed session title: {saved.session_id}", markup=False)
+        else:
+            console.print(f"Renamed session: {saved.session_id}\nTitle: {saved.title}", markup=False)
+        return
+
     if args.pin_session is not None or args.unpin_session is not None:
         session_id = args.pin_session if args.pin_session is not None else args.unpin_session
         saved = _require_saved_session(session_id)
@@ -171,16 +194,20 @@ def main():
         turns = len(saved.retained_turn_starts())
         usage = context_usage(saved.messages) if args.context else None
         if args.json:
-            payload = {
-                "id": saved.session_id, "model": saved.model, "saved_at": saved.saved_at,
+            payload = {"id": saved.session_id}
+            if saved.title is not None:
+                payload["title"] = saved.title
+            payload.update({
+                "model": saved.model, "saved_at": saved.saved_at,
                 "stored_messages": len(saved.messages), "retained_turns": turns,
-            }
+            })
             if usage is not None:
                 payload["context"] = usage
             print(json.dumps(payload))
         else:
+            title = f"\nTitle: {saved.title}" if saved.title is not None else ""
             console.print(
-                f"Session: {saved.session_id}\nModel: {saved.model}\nSaved: {saved.saved_at}\n"
+                f"Session: {saved.session_id}{title}\nModel: {saved.model}\nSaved: {saved.saved_at}\n"
                 f"Messages: {len(saved.messages)}\nRetained turns: {turns}",
                 markup=False,
             )

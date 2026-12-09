@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。1.8k 行引擎、整包 4031 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。1.8k 行引擎、整包 4099 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1828_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-1865_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 1828 行 / 整包 4031 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 1865 行 / 整包 4099 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1828 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 4031 行、净 3403 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1865 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 4099 行、净 3466 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -96,14 +96,14 @@ corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       240 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   455 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 置顶         275 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  316 行
 ├── permissions.py  改动类工具的用户授权                81 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
 ├── mcp.py          MCP 工具、文本资源和提示模板         413 行
 ├── mcp_http.py     远程 Streamable HTTP 连接           229 行
 ├── prompt.py       系统提示词                          41 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        599 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        626 行
 ├── config.py       环境变量配置                        77 行
 ├── checkpoints.py  /undo 快照与回滚                     125 行
 ├── demo.py         离线端到端演示                       101 行
@@ -237,11 +237,21 @@ quit / exit      退出（Ctrl+C 取消当前回合）
 
 用 `corecoder --list-sessions` 找到以前的对话。清单和 `/sessions` 一样显示模型、保存时间和简短预览，单份存档坏了不会挡住其他记录。拿到 ID 后，用 `corecoder --inspect-session ID` 看模型、时间、消息数和仍保留的用户回合数，不显示正文。这两个命令都不用 API key。用 `corecoder -r ID` 继续时，CoreCoder 会先检查存档，再连接模型或 MCP 服务。新档写完整才会替换旧档，途中写入失败仍能从上次完整的存档继续。
 
-如果旧对话已经不在最近列表里，可以试试 `corecoder --list-sessions "发布检查"`。默认按 ID、模型名或列表里的简短预览查找，不区分大小写，最多列出 20 条匹配结果。
+如果旧对话已经不在最近列表里，可以试试 `corecoder --list-sessions "发布检查"`。默认按 ID、模型名、自定义标题或列表里的简短预览查找，不区分大小写，最多列出 20 条匹配结果。
+
+给旧会话起一个容易找回的标题，不改动对话正文：
+
+```bash
+corecoder --rename-session ID --title "发布检查"
+corecoder --list-sessions "发布检查"
+corecoder --rename-session ID --title ""
+```
+
+标题只是本地元数据，不会变成一条消息。标题最长 120 个可打印字符，只能占一行，传空标题就清除。改名沿用其他会话命令的原子保存，正文、目录和置顶标记都保留。再次保存同一份存档会保留标题，新建会话分支默认不带标题。有标题的清单和检查 JSON 会多出 `title` 字段，没标题的记录仍保持原来的字段形状。`--search-content` 仍然只查保留的正文，不查标题。
 
 只记得对话后面的一句话时，用 `corecoder --list-sessions "发布检查" --search-content`。它查存档里仍保留的用户和助手正文，不查工具输出、隐藏字段或自动摘要。最多列出 20 条，预览取第一条仍保留的用户消息，不输出命中正文。这条命令可离线运行，也可以和 `--here`、`--json` 一起用。
 
-脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
+脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组，只有设了标题才增加 `title`；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
 
 重要对话可以用 `corecoder --pin-session ID` 置顶，不再埋在不断增加的新存档后面。置顶项排在普通最近记录之前，`corecoder --list-sessions --pinned` 只列这些会话，JSON 字段保持原样。交互界面先 `/save` 再 `/pin`，`/sessions --pinned` 看置顶清单，`/unpin` 取消标记。再次保存同一份存档会保留置顶，新建会话分支则默认不置顶。离线取消也可以用 `corecoder --unpin-session ID`。
 

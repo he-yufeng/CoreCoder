@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 1.8k-line engine inside 4,031 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 1.8k-line engine inside 4,099 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1828_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-1865_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~1,828 engine / 4,031 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~1,865 engine / 4,099 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 1,828 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 26 files: 4,031 physical lines, 3,403 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 1,865 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 26 files: 4,099 physical lines, 3,466 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -96,14 +96,14 @@ corecoder/
 ├── agent.py        agent loop + parallel tool exec       240 lines   ← start here
 ├── llm.py          streaming client + retry + cost + budget 455 lines
 ├── context.py      context compaction and usage estimate  288 lines
-├── session.py      save / resume / fork / export / pin     275 lines
+├── session.py      save / resume / fork / export / title / pin  316 lines
 ├── permissions.py  consent for mutating tools              81 lines
 ├── hooks.py        Pre/PostToolUse shell hooks             87 lines
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
 ├── mcp.py          MCP tools, resources, prompt templates  413 lines
 ├── mcp_http.py     remote Streamable HTTP transport       229 lines
 ├── prompt.py       system prompt                           41 lines
-├── cli.py          REPL + slash commands + one-shot       599 lines
+├── cli.py          REPL + slash commands + one-shot       626 lines
 ├── config.py       env-var config                          77 lines
 ├── checkpoints.py  /undo snapshot and restore              125 lines
 ├── demo.py         offline end-to-end demo                 101 lines
@@ -237,11 +237,21 @@ quit / exit      exit (Ctrl+C cancels the current round)
 
 Run `corecoder --list-sessions` to find a saved conversation. It shows the same model, save time and short prompt preview as `/sessions`, and skips files it cannot read. For one ID, `corecoder --inspect-session ID` checks the archive and prints its model, time, message count and retained user turn count without showing the conversation. Neither command needs an API key. Use `corecoder -r ID` to continue; it checks the archive before contacting any provider or MCP server. A save only replaces the archive after the new file is complete. If the write fails, the last complete save is still there.
 
-If the session is no longer in the recent list, try `corecoder --list-sessions "release checklist"`. By default it looks in the ID, model name or the same short preview, ignoring case, and shows up to 20 matches.
+If the session is no longer in the recent list, try `corecoder --list-sessions "release checklist"`. By default it looks in the ID, model name, custom title or the same short preview, ignoring case, and shows up to 20 matches.
+
+Give a saved conversation a memorable title without changing its messages:
+
+```bash
+corecoder --rename-session ID --title "Release checklist"
+corecoder --list-sessions "release checklist"
+corecoder --rename-session ID --title ""
+```
+
+A title is local metadata, not another message. It can contain up to 120 printable characters on one line, and an empty title clears it. Renaming uses the same atomic save as the other session commands and preserves the messages, directory and pin. Saving the same archive again keeps its title, while a fork starts untitled. Titled records in the list and inspection JSON include a `title` field; untitled records keep their original shape. `--search-content` still searches only retained dialogue, not titles.
 
 If you remember a line from later in the conversation, use `corecoder --list-sessions "release checklist" --search-content`. This searches the user and assistant text still in each save, not tool output, hidden fields or generated summaries. It lists up to 20 matching saves with the first retained user prompt as a short preview, not the matching message. It works offline and combines with `--here` and `--json`.
 
-For scripts, add `--json` to `--list-sessions`. The command writes an array of `id`, `model`, `saved_at` and `preview` records to stdout, or `[]` when nothing matches. The search, preview and 20-result limit are the same as the text view.
+For scripts, add `--json` to `--list-sessions`. The command writes an array of `id`, `model`, `saved_at` and `preview` records to stdout, with `title` added only when one is set, or `[]` when nothing matches. The search, preview and 20-result limit are the same as the text view.
 
 Keep an important conversation ahead of the recent files with `corecoder --pin-session ID`. Pinned sessions sort first, and `corecoder --list-sessions --pinned` shows only those saves without changing the JSON record shape. Inside the REPL, save first and then use `/pin`; `/sessions --pinned` filters the same list and `/unpin` removes the marker. Saving the same archive again preserves its pin, while a fork starts unpinned. Use `corecoder --unpin-session ID` for the offline CLI equivalent.
 
