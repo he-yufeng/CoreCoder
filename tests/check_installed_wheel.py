@@ -82,6 +82,31 @@ def main():
         assert not here.stderr and not elsewhere.stderr
         assert json.loads(here.stdout) == [{"id": "project-session", "model": "fixture-model", "saved_at": "?", "preview": ""}]
         assert json.loads(elsewhere.stdout) == []
+        renamed = subprocess.run(
+            [cli, "--rename-session", "project-session", "--title", "Wheel release"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Renamed session: project-session" in renamed.stdout and not renamed.stderr
+        titled_catalog = subprocess.run(
+            [cli, "--list-sessions", "WHEEL RELEASE", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(titled_catalog.stdout) == [{
+            "id": "project-session", "title": "Wheel release", "model": "fixture-model",
+            "saved_at": json.loads((sessions / "project-session.json").read_text(encoding="utf-8"))["saved_at"],
+            "preview": "",
+        }]
+        titled_inspect = subprocess.run(
+            [cli, "--inspect-session", "project-session", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(titled_inspect.stdout)["title"] == "Wheel release"
+        cleared = subprocess.run(
+            [cli, "--rename-session", "project-session", "--title", ""], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Removed session title: project-session" in cleared.stdout and not cleared.stderr
+        assert "title" not in json.loads((sessions / "project-session.json").read_text(encoding="utf-8"))
         inspected = subprocess.run([cli, "--inspect-session", "wheel-session"], cwd=work, env=env,
                                    capture_output=True, text=True, check=True)
         assert "Session: wheel-session" in inspected.stdout and "Model: fixture-model" in inspected.stdout
@@ -219,6 +244,8 @@ def main():
                       "consoleExit": help_result.returncode, "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
+                      "sessionRenameExit": renamed.returncode, "sessionTitleCatalogExit": titled_catalog.returncode,
+                      "sessionTitleInspectExit": titled_inspect.returncode, "sessionTitleClearExit": cleared.returncode,
                       "sessionPinExit": pin.returncode, "sessionPinnedCatalogExit": pinned_catalog.returncode,
                       "sessionUnpinExit": unpin.returncode, "sessionEmptyPinsExit": empty_pins.returncode,
                       "invalidSessionExit": invalid.returncode,
