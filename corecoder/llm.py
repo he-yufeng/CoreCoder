@@ -85,6 +85,8 @@ _PRICING = {
     "qwen3-max": (0.78, 3.9),
     "qwen3-plus": (0.26, 0.78),
     "qwen-max": (0.78, 3.9),
+    # MiniMax API
+    "MiniMax-M4": (0.80, 3.10),
     # Moonshot Kimi
     "kimi-k3": (3, 15),
     "kimi-k2.5": (0.6, 3),
