@@ -24,6 +24,18 @@ def _llm(budget, model="gpt-4o-mini"):
     return llm
 
 
+def test_minimax_m4_budget_uses_the_models_token_rates(monkeypatch, tmp_path):
+    monkeypatch.setattr("corecoder.llm.PRICING_FILE", tmp_path / "pricing.json")
+    llm = _llm(0.002, model="MiniMax-M4")
+    llm.client.chat.completions.create.return_value = _stream(prompt=1000, completion=500)
+    llm.chat(messages=[{"role": "user", "content": "hi"}])
+
+    assert llm.estimated_cost == pytest.approx(0.00235)
+    with pytest.raises(RuntimeError, match="reached the budget"):
+        llm.chat(messages=[{"role": "user", "content": "again"}])
+    llm.client.chat.completions.create.assert_called_once()
+
+
 def test_config_reads_optional_budget(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("CORECODER_MAX_COST_USD", raising=False)
