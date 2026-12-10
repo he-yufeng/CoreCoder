@@ -180,6 +180,62 @@ class FileActivity:
     recorded_replies: int
 
 
+@dataclass(frozen=True)
+class ToolActivity:
+    """One stored tool and how many replies were saved for its requests."""
+
+    tool: str
+    requests: int
+    recorded_replies: int
+
+
+def _tool_call_batches(
+    messages: list[dict],
+) -> Iterator[tuple[list[tuple[str, dict | None, str | None]], set[str]]]:
+    """Yield (calls, reply_ids) for each stored assistant tool-call message.
+
+    calls holds the top-level tool calls whose function name is a non-empty
+    string, as (name, arguments, call_id); arguments is the parsed JSON object
+    or None. reply_ids holds the tool_call_id values from the contiguous
+    role="tool" messages that directly follow the assistant message.
+    """
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+        if not isinstance(calls, list):
+            index += 1
+            continue
+        parsed = []
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict):
+                continue
+            name = function.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            raw = function.get("arguments")
+            try:
+                arguments = json.loads(raw) if isinstance(raw, str) else None
+            except ValueError:
+                arguments = None
+            if not isinstance(arguments, dict):
+                arguments = None
+            call_id = call.get("id") if isinstance(call.get("id"), str) else None
+            parsed.append((name, arguments, call_id))
+        reply_ids = set()
+        probe = index + 1
+        while probe < len(messages) and messages[probe].get("role") == "tool":
+            call_id = messages[probe].get("tool_call_id")
+            if isinstance(call_id, str):
+                reply_ids.add(call_id)
+            probe += 1
+        yield parsed, reply_ids
+        index = probe
+
+
 def file_activity(messages: list[dict]) -> list[FileActivity]:
     """Summarize stored file-tool requests without opening the paths or their replies.
 
@@ -190,45 +246,43 @@ def file_activity(messages: list[dict]) -> list[FileActivity]:
     are ignored.
     """
     counts: dict[tuple[str, str], list[int]] = {}
-    index = 0
-    while index < len(messages):
-        message = messages[index]
-        calls = message.get("tool_calls") if message.get("role") == "assistant" else None
-        if not isinstance(calls, list):
-            index += 1
-            continue
+    for calls, reply_ids in _tool_call_batches(messages):
         valid = []
-        for call in calls:
-            if not isinstance(call, dict):
+        for tool, arguments, call_id in calls:
+            if tool not in _FILE_TOOLS or arguments is None:
                 continue
-            function = call.get("function")
-            if not isinstance(function, dict) or function.get("name") not in _FILE_TOOLS:
-                continue
-            raw = function.get("arguments")
-            try:
-                arguments = json.loads(raw) if isinstance(raw, str) else None
-            except ValueError:
-                arguments = None
-            path = arguments.get("file_path") if isinstance(arguments, dict) else None
+            path = arguments.get("file_path")
             if not isinstance(path, str) or not path:
                 continue
-            tool = function["name"]
             counts.setdefault((path, tool), [0, 0])[0] += 1
-            valid.append((path, tool, call.get("id") if isinstance(call.get("id"), str) else None))
-        reply_ids = set()
-        probe = index + 1
-        while probe < len(messages) and messages[probe].get("role") == "tool":
-            call_id = messages[probe].get("tool_call_id")
-            if isinstance(call_id, str):
-                reply_ids.add(call_id)
-            probe += 1
+            valid.append((path, tool, call_id))
         for path, tool, call_id in valid:
             if call_id is not None and call_id in reply_ids:
                 counts[(path, tool)][1] += 1
-        index = probe
     return [
         FileActivity(path, tool, requests, replies)
         for (path, tool), (requests, replies) in sorted(counts.items())
+    ]
+
+
+def tool_activity(messages: list[dict]) -> list[ToolActivity]:
+    """Summarize stored tool requests by name without reading arguments or replies.
+
+    Counts every assistant tool call whose function name is a non-empty string,
+    including built-in, MCP and agent tools. A reply counts when a tool message
+    with the same call ID follows the assistant message before another role; a
+    saved reply can be a refusal or an error, so it never proves the tool
+    succeeded. Arguments, tool output and mangled records are ignored.
+    """
+    counts: dict[str, list[int]] = {}
+    for calls, reply_ids in _tool_call_batches(messages):
+        for tool, _arguments, call_id in calls:
+            counts.setdefault(tool, [0, 0])[0] += 1
+            if call_id is not None and call_id in reply_ids:
+                counts[tool][1] += 1
+    return [
+        ToolActivity(tool, requests, replies)
+        for tool, (requests, replies) in sorted(counts.items())
     ]
 
 
