@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。1.9k 行引擎、整包 4192 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.0k 行引擎、整包 4272 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1923_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-1968_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 1923 行 / 整包 4192 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 1968 行 / 整包 4272 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1923 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 4192 行、净 3548 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1968 行。连最外层的 CLI、配置、打包一起算，整个包 26 个文件、物理 4272 行、净 3617 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -96,14 +96,14 @@ corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       240 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   457 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  316 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  435 行
 ├── permissions.py  改动类工具的用户授权                81 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
 ├── mcp.py          MCP 工具、文本资源和提示模板         413 行
 ├── mcp_http.py     远程 Streamable HTTP 连接           229 行
 ├── prompt.py       系统提示词                          41 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        626 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        678 行
 ├── config.py       环境变量配置                        77 行
 ├── checkpoints.py  /undo 快照与回滚                     125 行
 ├── demo.py         离线端到端演示                       101 行
@@ -264,6 +264,8 @@ corecoder --rename-session ID --title ""
 对旧存档用 `corecoder --inspect-session ID --context --json` 离线盘点。新增的 `context` 对象包含估算值和未计入的结构化正文条数，不回显消息，不猜旧会话的预算。不加 `--context` 时，原来的 JSON 字段不变。
 
 想看旧会话请求过哪些文件，用 `corecoder --inspect-session ID --file-activity --json`。每条记录包含 `file_path`、`tool`、`requests` 和 `recorded_replies`；只有紧跟在发起请求的助手消息后面的工具回复才计入。存档里的回复可能是拒绝或报错，所以回复数不代表文件真的被改过。路径按模型写下的原样展示，Bash 和子 agent 的副作用不计入，也不会打开或执行磁盘上的任何文件。
+
+想看旧会话整体用过哪些工具，用 `corecoder --inspect-session ID --tool-activity --json`，它把 `--file-activity` 省略的 Bash、MCP 和 agent 工具也统计进来。每条记录包含 `tool`、`requests` 和 `recorded_replies`，配对规则相同；存档里的回复可能是拒绝或报错，所以不代表工具真的成功。参数、工具输出和损坏记录都被忽略，不会打开或执行任何东西。两个统计可以同时请求。
 
 想复盘对话但不想继续运行时，用 `corecoder --export-session ID > dialogue.md` 导出 UTF-8 Markdown。它按原序保留存档里仍有的用户和助手正文，不包括内部摘要和结构化工具数据，不修改存档，也不用 API key。已经被压缩掉的回合不会恢复，正文也不会自动脱敏。
 

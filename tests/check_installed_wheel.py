@@ -129,8 +129,10 @@ def main():
                 {"role": "assistant", "content": None, "tool_calls": [
                     {"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"file_path": "src/app.py"})}},
                     {"id": "w1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"file_path": "out.txt"})}},
+                    {"id": "b1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "ls"})}},
                 ]},
                 {"role": "tool", "tool_call_id": "r1", "content": "file body"},
+                {"role": "tool", "tool_call_id": "b1", "content": "listing"},
             ],
         }), encoding="utf-8")
         activity = subprocess.run(
@@ -144,6 +146,18 @@ def main():
             {"file_path": "src/app.py", "tool": "read_file", "requests": 1, "recorded_replies": 1},
         ]
         assert "file body" not in activity.stdout
+        tool_activity = subprocess.run(
+            [cli, "--inspect-session", "activity-session", "--tool-activity", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not tool_activity.stderr
+        report = json.loads(tool_activity.stdout)
+        assert report["tool_activity"] == [
+            {"tool": "bash", "requests": 1, "recorded_replies": 1},
+            {"tool": "read_file", "requests": 1, "recorded_replies": 1},
+            {"tool": "write_file", "requests": 1, "recorded_replies": 0},
+        ]
+        assert "listing" not in tool_activity.stdout and "file body" not in tool_activity.stdout
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,

@@ -169,6 +169,77 @@ def test_file_activity_option_is_only_valid_for_session_inspection(isolated_sess
     assert error.value.code == 2 and "--file-activity requires --inspect-session" in capsys.readouterr().err
 
 
+def test_inspect_tool_activity_counts_requests_and_batch_replies(isolated_sessions, monkeypatch, capsys):
+    history = _file_activity_history()
+    session.save_session(history, "fixture-model", "tool-activity")
+    path = isolated_sessions / "tool-activity.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "tool-activity", "--tool-activity", "--json"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == "" and "private" not in output.out
+    report = json.loads(output.out)
+    assert report["stored_messages"] == len(history) and report["retained_turns"] == 3
+    assert report["tool_activity"] == [
+        {"tool": "bash", "requests": 1, "recorded_replies": 1},
+        {"tool": "edit_file", "requests": 3, "recorded_replies": 1},
+        {"tool": "read_file", "requests": 2, "recorded_replies": 1},
+        {"tool": "write_file", "requests": 1, "recorded_replies": 1},
+    ]
+    assert "dup" not in output.out
+    assert path.read_bytes() == before
+
+
+def test_inspect_tool_activity_text_lists_each_tool(isolated_sessions, monkeypatch, capsys):
+    session.save_session(_file_activity_history(), "fixture-model", "tool-text")
+    path = isolated_sessions / "tool-text.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "tool-text", "--tool-activity"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    lines = output.out.splitlines()
+    assert any(line == "  bash: 1 request, 1 recorded reply" for line in lines)
+    assert any(line == "  edit_file: 3 requests, 1 recorded reply" for line in lines)
+    assert any(line == "  read_file: 2 requests, 1 recorded reply" for line in lines)
+    assert any(line == "  write_file: 1 request, 1 recorded reply" for line in lines)
+    assert "private" not in output.out and "dup" not in output.out
+    assert path.read_bytes() == before
+
+
+def test_inspect_tool_activity_empty_report(isolated_sessions, monkeypatch, capsys):
+    session.save_session([{"role": "user", "content": "no tools"}, {"role": "assistant", "content": "answer"}],
+                         "fixture-model", "quiet-tools")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "quiet-tools", "--tool-activity", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["tool_activity"] == []
+
+
+def test_inspect_tool_activity_combines_with_file_activity(isolated_sessions, monkeypatch, capsys):
+    session.save_session(_file_activity_history(), "fixture-model", "both")
+    monkeypatch.setattr(
+        sys, "argv",
+        ["corecoder", "--inspect-session", "both", "--tool-activity", "--file-activity", "--json"],
+    )
+
+    cli.main()
+
+    report = json.loads(capsys.readouterr().out)
+    assert len(report["tool_activity"]) == 4 and len(report["file_activity"]) == 4
+
+
+@pytest.mark.parametrize("other", [[], ["--list-sessions"], ["--resume", "old"]])
+def test_tool_activity_option_is_only_valid_for_session_inspection(isolated_sessions, monkeypatch, capsys, other):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--tool-activity", *other])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2 and "--tool-activity requires --inspect-session" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("left_tail,right_tail,shared,difference", [
     ([], [], 1, None),
     ([{"role": "assistant", "content": "private left"}], [], 1, None),
