@@ -578,6 +578,15 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
         if user_input == "/mcp" or user_input.startswith("/mcp "):
             _mcp(user_input[4:].strip())
             continue
+        if user_input == "/skills":
+            _show_skills(cwd)
+            continue
+        if user_input == "/skill" or user_input.startswith("/skill "):
+            composed = _skill(cwd, user_input[6:].strip())
+            if composed is None:
+                continue
+            # the chosen skill plus the task go through the ordinary chat entry below
+            user_input = composed
 
         # an unknown /command shouldn't be sent to the model as a prompt
         if user_input.startswith("/"):
@@ -646,6 +655,46 @@ def _mcp(arg: str):
     console.print("[yellow]Usage: /mcp [reconnect <name>][/yellow]")
 
 
+def _show_skills(cwd: Path):
+    """The /skills command: names under .corecoder/skills/ that /skill accepts."""
+    from .skills import list_skills
+    names = list_skills(cwd)
+    if not names:
+        console.print("[dim]No workspace skills (create .corecoder/skills/<name>/SKILL.md).[/dim]")
+        return
+    console.print("[bold]Workspace skills:[/bold]")
+    for name in names:
+        console.print(f"  {name}", style="cyan", markup=False)
+    console.print("[dim]Preview with /skill <name>; add a task to run it.[/dim]")
+
+
+def _skill(cwd: Path, arg: str) -> str | None:
+    """The /skill command: preview a workspace skill, or compose it with a task.
+
+    Returns the composed prompt for the ordinary chat entry, or None when the
+    command was handled locally (usage, preview, errors).
+    """
+    from .skills import SkillError, load_skill
+    if not arg:
+        console.print("[yellow]Usage: /skill <name> [task...][/yellow]")
+        return None
+    name, _, task = arg.partition(" ")
+    task = task.strip()
+    try:
+        text = load_skill(cwd, name)
+    except SkillError as exc:
+        console.print(f"Skill error: {exc} (see /skills)", markup=False, style="red")
+        return None
+    if not task:
+        console.print(Markdown(text))
+        console.print(f"Preview only; run it with /skill {name} <task>.", style="dim", markup=False)
+        return None
+    return (
+        f"Apply the workspace skill '{name}' below to the task.\n\n"
+        f"{text}\n\nTask: {task}"
+    )
+
+
 def _show_help():
     console.print(Panel(
         "[bold]Commands:[/bold]\n"
@@ -662,6 +711,8 @@ def _show_help():
         "  /save          Save session to disk\n"
         "  /pin           Pin the saved session; /unpin removes the pin\n"
         "  /sessions      List saved sessions; filter with --here or --pinned\n"
+        "  /skills        List workspace skills (.corecoder/skills/<name>/SKILL.md)\n"
+        "  /skill <name>  Preview a skill; add a task after the name to run it\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"
         "  quit           Exit CoreCoder\n"
         "\n"

@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.0k-line engine inside 4,272 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.0k-line engine inside 4,379 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~1,968 engine / 4,272 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~1,968 engine / 4,379 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 1,968 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 26 files: 4,272 physical lines, 3,617 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 1,968 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 27 files: 4,379 physical lines, 3,705 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -103,7 +103,8 @@ corecoder/
 ├── mcp.py          MCP tools, resources, prompt templates  413 lines
 ├── mcp_http.py     remote Streamable HTTP transport       229 lines
 ├── prompt.py       system prompt                           41 lines
-├── cli.py          REPL + slash commands + one-shot       678 lines
+├── skills.py       workspace SKILL.md loading              56 lines
+├── cli.py          REPL + slash commands + one-shot       729 lines
 ├── config.py       env-var config                          77 lines
 ├── checkpoints.py  /undo snapshot and restore              125 lines
 ├── demo.py         offline end-to-end demo                 101 lines
@@ -231,6 +232,8 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /plan            toggle plan mode (read-only, then a plan to approve)
 /save  /sessions save / list sessions
 /pin  /unpin     pin or unpin the saved session
+/skills          list workspace skills (.corecoder/skills/<name>/SKILL.md)
+/skill <name>    preview a skill; add a task after the name to run it
 /mcp             MCP server status; /mcp reconnect <name> revives a dead one
 quit / exit      exit (Ctrl+C cancels the current round)
 ```
@@ -296,6 +299,12 @@ Read-only tools (`read_file`, `glob`, `grep`, `todo_write`) run the moment the m
 ## Plan mode
 
 `/plan` toggles plan mode in the REPL. While it's on, the prompt shows `(plan)` and every mutating call (writes, edits, bash, MCP tools, sub-agents) is refused on the spot: the refusal goes back to the model as an ordinary tool result, telling it to keep investigating read-only and present a numbered plan instead. When the plan looks right, `approve` (or `/plan` again) hands control back and the agent executes. Mechanically it is one flag on the `Agent` plus one refusal branch ahead of the consent gate, which itself stays untouched; there is no plan file and nothing is remembered between sessions.
+
+## Workspace skills
+
+Keep the instructions you repeat (a review checklist, a release procedure, a house style) as plain Markdown in your project: one file per skill at `.corecoder/skills/<name>/SKILL.md`, found relative to the directory where you started CoreCoder. `/skills` lists what the workspace offers. `/skill review` prints the file so you can check what would be sent, without touching the conversation. `/skill review check src/parser.py` prepends that Markdown to your task and sends both through the ordinary chat entry, so plan mode, permissions and streaming behave exactly as for any typed message, and the exchange lands in the saved session like any other turn.
+
+Only the one file you name is read, and only ever read: nothing in a skill directory is executed or auto-loaded, there is no global skill discovery, and the loader refuses names that are not a single path segment, symlinked skills, files over 64 KB, and anything that is not UTF-8 text. A skill grants no new tools and no extra permissions; it is text in front of your prompt, nothing more.
 
 ## Hooks
 
