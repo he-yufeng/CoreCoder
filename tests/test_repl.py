@@ -190,3 +190,106 @@ def test_plain_input_reaches_the_model(monkeypatch):
 
     assert [m["role"] for m in agent.messages] == ["user", "assistant"]
     assert agent.messages[1]["content"] == "pong"
+
+
+def _write_skill(cwd, name, body="# Review checklist\n\nList facts before conclusions.\n"):
+    path = cwd / ".corecoder" / "skills" / name / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_skills_lists_workspace_skills_without_touching_the_model(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    _write_skill(tmp_path, "review")
+    _write_skill(tmp_path, "deploy")
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skills", "quit"])
+
+    out = capsys.readouterr().out
+    assert "deploy" in out and "review" in out
+    assert agent.messages == []
+
+
+def test_skills_on_an_empty_workspace_points_at_the_layout(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skills", "quit"])
+
+    assert ".corecoder/skills/<name>/SKILL.md" in capsys.readouterr().out
+    assert agent.messages == []
+
+
+def test_skill_preview_prints_the_markdown_and_keeps_the_session_untouched(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    path = _write_skill(tmp_path, "review")
+    original = path.read_bytes()
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skill review", "quit"])
+
+    out = capsys.readouterr().out
+    assert "List facts before conclusions." in out
+    assert "Preview only" in out
+    assert agent.messages == []
+    assert path.read_bytes() == original
+
+
+def test_skill_with_a_task_runs_through_the_ordinary_chat_entry(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    path = _write_skill(tmp_path, "review")
+    original = path.read_bytes()
+    agent = _agent([LLMResponse(content="SCRIPTED_RESPONSE")])
+
+    repl_with(monkeypatch, agent, ["/skill review Check the fixture", "quit"])
+
+    assert [m["role"] for m in agent.messages] == ["user", "assistant"]
+    sent = agent.messages[0]["content"]
+    assert "List facts before conclusions." in sent
+    assert "Check the fixture" in sent
+    assert path.read_bytes() == original
+
+
+def test_skill_without_a_name_prints_usage(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skill", "quit"])
+
+    assert "Usage: /skill" in capsys.readouterr().out
+    assert agent.messages == []
+
+
+def test_skill_with_an_unknown_name_reports_the_error_locally(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    _write_skill(tmp_path, "review")
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skill missing run it", "quit"])
+
+    out = capsys.readouterr().out
+    assert "No skill named 'missing'" in out
+    assert agent.messages == []
+
+
+def test_skill_preview_does_not_change_plan_mode(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    _write_skill(tmp_path, "review")
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/plan", "/skill review", "quit"])
+
+    assert agent.plan_mode is True
+    assert agent.messages == []
+    assert "List facts before conclusions." in capsys.readouterr().out
+
+
+def test_help_mentions_the_skill_commands(monkeypatch, capsys):
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/help", "quit"])
+
+    out = capsys.readouterr().out
+    assert "/skills" in out and "/skill <name>" in out
