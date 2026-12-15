@@ -143,3 +143,21 @@ def test_sub_agent_inherits_the_hooks(tmp_path):
 
     assert agent.chat("go") == "parent done"
     assert not target.exists()  # the veto followed the work into the sub-agent
+
+
+def test_malformed_hooks_shapes_are_ignored_with_warning(tmp_path, caplog):
+    bad_root = tmp_path / "list_hooks.json"
+    bad_root.write_text("[]", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert not load_hooks(bad_root)
+    assert any("ignoring" in r.getMessage() for r in caplog.records)
+
+    bad_entries = tmp_path / "bad_entries.json"
+    bad_entries.write_text(
+        '{"PreToolUse": null, "PostToolUse": ["str", {"matcher": 123, "command": "true"}, '
+        '{"matcher": "*", "command": 456}, {"matcher": "*", "command": "true"}]}',
+        encoding="utf-8",
+    )
+    hooks = load_hooks(bad_entries)
+    assert hooks.pre == []
+    assert hooks.post == [{"matcher": "*", "command": "true"}]
