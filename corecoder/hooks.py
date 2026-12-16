@@ -52,6 +52,16 @@ class Hooks:
             _fire(hook, payload)
 
 
+def _valid_hooks(entries: object) -> list[dict]:
+    if not isinstance(entries, list):
+        return []
+    return [
+        h for h in entries
+        if isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"]
+        and isinstance(h.get("matcher", ""), str)
+    ]
+
+
 def load_hooks(path: Path = HOOKS_FILE) -> Hooks:
     """Read hooks.json. A missing file means no hooks; a broken one gets one
     clear warning and is otherwise ignored."""
@@ -62,26 +72,32 @@ def load_hooks(path: Path = HOOKS_FILE) -> Hooks:
     except (json.JSONDecodeError, OSError) as e:
         log.warning("ignoring %s: %s", path, e)
         return Hooks([], [])
-    pre = [h for h in data.get("PreToolUse", []) if h.get("command")]
-    post = [h for h in data.get("PostToolUse", []) if h.get("command")]
-    return Hooks(pre, post)
+    if not isinstance(data, dict):
+        log.warning("ignoring %s: expected a JSON object", path)
+        return Hooks([], [])
+    return Hooks(_valid_hooks(data.get("PreToolUse")), _valid_hooks(data.get("PostToolUse")))
 
 
 def _fire(hook: dict, payload: dict):
     """Run one hook if its matcher applies (exact tool name or "*"), payload
     as JSON on stdin. None means it didn't match or failed and was skipped."""
+    if not isinstance(hook, dict):
+        return None
     matcher = hook.get("matcher", "")
+    command = hook.get("command")
+    if not isinstance(matcher, str) or not isinstance(command, str) or not command:
+        return None
     if matcher not in ("", "*", payload["tool_name"]):
         return None
     try:
         proc = run_shell(
-            hook["command"], check=False, input=json.dumps(payload),
+            command, check=False, input=json.dumps(payload),
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT,
         )
     except (subprocess.TimeoutExpired, OSError) as e:
-        log.warning("hook skipped (%s): %s", e.__class__.__name__, hook["command"])
+        log.warning("hook skipped (%s): %s", e.__class__.__name__, command)
         return None
     if proc.returncode not in (0, 2):
-        log.warning("hook exited %d, skipped: %s", proc.returncode, hook["command"])
+        log.warning("hook exited %d, skipped: %s", proc.returncode, command)
         return None
     return proc
