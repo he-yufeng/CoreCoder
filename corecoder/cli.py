@@ -18,6 +18,7 @@ from .agent import Agent
 from .config import Config
 from .context import ContextManager, context_usage
 from .hooks import load_hooks
+from .instructions import ProjectInstructionsError, load_project_instructions
 from .llm import LLM, LiteLLM
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
@@ -181,6 +182,14 @@ def _require_saved_session(session_id: str) -> SavedSession:
     raise SystemExit(1)
 
 
+def _project_instructions_or_exit() -> str:
+    try:
+        return load_project_instructions() or ""
+    except ProjectInstructionsError as exc:
+        err_console.print(f"Project instructions error: {exc}", style="red", markup=False)
+        raise SystemExit(1) from None
+
+
 def main():
     args = _parse_args()
 
@@ -312,6 +321,7 @@ def main():
 
     if args.demo:
         from .demo import run_demo
+        _project_instructions_or_exit()
         raise SystemExit(run_demo())
 
     saved = _require_saved_session(args.resume) if args.resume is not None else None
@@ -326,6 +336,8 @@ def main():
         config.base_url = args.base_url
     if args.api_key:
         config.api_key = args.api_key
+
+    project_instructions = _project_instructions_or_exit()
 
     if not config.api_key:
         console.print("[red bold]No API key found.[/]")
@@ -367,6 +379,7 @@ def main():
         max_context_tokens=config.max_context_tokens,
         permission=permission,
         hooks=load_hooks(),
+        project_instructions=project_instructions,
     )
 
     if saved is not None:

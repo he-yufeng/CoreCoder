@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.0k 行引擎、整包 4379 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.0k 行引擎、整包 4456 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1968_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-1969_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 1968 行 / 整包 4379 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 1969 行 / 整包 4456 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1968 行。连最外层的 CLI、配置、打包一起算，整个包 27 个文件、物理 4379 行、净 3705 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 1969 行。连最外层的 CLI、配置、打包一起算，整个包 28 个文件、物理 4456 行、净 3769 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -93,7 +93,7 @@ corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完�
 
 ```
 corecoder/
-├── agent.py        agent 主循环 + 并行工具执行       240 行   ← 从这里开始读
+├── agent.py        agent 主循环 + 并行工具执行       241 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   457 行
 ├── context.py      三层上下文压缩与占用估算            288 行
 ├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  435 行
@@ -102,9 +102,10 @@ corecoder/
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
 ├── mcp.py          MCP 工具、文本资源和提示模板         413 行
 ├── mcp_http.py     远程 Streamable HTTP 连接           229 行
-├── prompt.py       系统提示词                          41 行
+├── prompt.py       系统提示词                          54 行
+├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                56 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        729 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        742 行
 ├── config.py       环境变量配置                        77 行
 ├── checkpoints.py  /undo 快照与回滚                     125 行
 ├── demo.py         离线端到端演示                       101 行
@@ -199,7 +200,7 @@ worker 名不能重复，依赖必须指向已有名字，循环依赖会在任�
 
 - **换个你常用的模型。** 就是上面那两个环境变量，`llm.py`（457 行）是所有 provider 适配的入口。
 - **加一件你自己的工具。** 照 `tools/base.py`（32 行）的工具基类写个新文件，跑测试、抓网页、调 LSP 都行，第二篇文章末尾手把手带你写第一个。
-- **改系统提示词。** `prompt.py` 才 41 行，改一句就能看到 agent 的脾气变了，是门槛最低的「改一处就有反馈」。
+- **改系统提示词。** `prompt.py` 才 54 行，改一句就能看到 agent 的脾气变了，是门槛最低的「改一处就有反馈」。
 - **直接当库 import。** 顶层导出了 `Agent`、`LLM`、`Config`，能嵌进你自己的程序：
 
 ```python
@@ -305,6 +306,12 @@ REPL 里 `/plan` 开关计划模式。开着的时候，提示符变成 `(plan)`
 反复要交代的指令（评审清单、发版流程、团队的代码风格），以纯 Markdown 存进项目里：一个技能一个文件，放在 `.corecoder/skills/<名字>/SKILL.md`，按你启动 CoreCoder 的目录找。`/skills` 列出工作区里有什么；`/skill review` 把文件原样打印出来，让你先确认会发出去的内容，对话一个字不动；`/skill review 检查 src/parser.py` 则把这份 Markdown 垫在任务前面，一起走普通的聊天入口，计划模式、授权和流式输出都和手敲消息完全一致，这一来一回也照常进会话存档。
 
 只读你点名的那一个文件，而且只是读：技能目录里的东西不会被执行、不会自动加载，没有全局技能发现；名字不是单一路径段、技能是符号链接、文件超过 64 KB、内容不是 UTF-8 文本，统统拒绝。技能不带来任何新工具或新权限，它只是垫在你提示词前面的一段文字。
+
+## 项目指令
+
+整个项目都要遵守的约定，放进工作目录根部的 `CORECODER.md`。CoreCoder 在 Agent 启动时读取这一个文件，位置是你启动它的目录，并把它加到系统提示词的 `# Project instructions` 一节里。子 agent 也会拿到同一份；计划模式、授权、钩子和会话存档照旧工作：它只是提示词文本，不进对话历史，也不会写进保存的会话。
+
+只从当前工作目录根读这个文件，不向父目录、`~/.corecoder` 或子目录查找。文件不存在时提示词保持不变，空文件或只有空白也不注入内容。符号链接、不是普通文件、无法读取、超过 64 KB 或不是 UTF-8 文本的都会被拒绝；遇到这些情况，CoreCoder 启动时报明确错误并退出，不会悄悄跳过指令继续跑。项目指令不会带来新工具或新权限，也不会被执行；只对某类任务生效的清单，用工作区技能按需加载。
 
 ## 钩子
 
