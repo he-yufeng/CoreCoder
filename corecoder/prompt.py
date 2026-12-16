@@ -3,6 +3,8 @@
 import os
 import platform
 
+from .instructions import load_project_instructions
+
 # appended to the system prompt only while plan mode is on
 PLAN_MODE_PROMPT = """\
 # Plan mode
@@ -12,12 +14,14 @@ task, present the plan as a numbered list and stop. Do not execute any of it
 until the user approves."""
 
 
-def system_prompt(tools) -> str:
+def system_prompt(tools, project_instructions: str | None = None) -> str:
+    if project_instructions is None:
+        project_instructions = load_project_instructions()
     cwd = os.getcwd()
     tool_list = "\n".join(f"- **{t.name}**: {t.description}" for t in tools)
     uname = platform.uname()
 
-    return f"""\
+    prompt = f"""\
 You are CoreCoder, an AI coding assistant running in the user's terminal.
 You help with software engineering: writing code, fixing bugs, refactoring, explaining code, running commands, and more.
 
@@ -39,3 +43,12 @@ You help with software engineering: writing code, fixing bugs, refactoring, expl
 7. **Respect existing style.** Match the project's coding conventions.
 8. **Ask when unsure.** If the request is ambiguous, ask for clarification rather than guessing.
 """
+    body = project_instructions.strip() if project_instructions else ""
+    if body:
+        prompt += (
+            "\n# Project instructions\n"
+            "These instructions come from CORECODER.md at the root of the working directory. "
+            "Follow them for work in this project:\n\n"
+            f"{body}\n"
+        )
+    return prompt

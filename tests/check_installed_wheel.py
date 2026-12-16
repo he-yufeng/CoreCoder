@@ -266,6 +266,7 @@ def main():
                     str(checkout / "tests/test_mcp_resources.py"),
                     str(checkout / "tests/test_budget.py"),
                     str(checkout / "tests/test_multi_agent.py"),
+                    str(checkout / "tests/test_instructions.py"),
                     str(checkout / "tests/test_skills.py"),
                     str(checkout / "tests/test_repl.py") + "::test_skills_lists_workspace_skills_without_touching_the_model",
                     str(checkout / "tests/test_repl.py") + "::test_skill_preview_prints_the_markdown_and_keeps_the_session_untouched",
