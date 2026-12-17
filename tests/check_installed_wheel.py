@@ -158,6 +158,26 @@ def main():
             {"tool": "write_file", "requests": 1, "recorded_replies": 0},
         ]
         assert "listing" not in tool_activity.stdout and "file body" not in tool_activity.stdout
+        (sessions / "failure-session.json").write_text(json.dumps({"model": "fixture-model", "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "b1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "false"})}},
+                {"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"file_path": "missing"})}},
+                {"id": "b2", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "echo error"})}},
+            ]},
+            {"role": "tool", "tool_call_id": "b1", "content": "[exit code: 1]"},
+            {"role": "tool", "tool_call_id": "r1", "content": "Error: missing not found"},
+            {"role": "tool", "tool_call_id": "b2", "content": "error"},
+        ]}), encoding="utf-8")
+        failures = subprocess.run(
+            [cli, "--inspect-session", "failure-session", "--tool-failures", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not failures.stderr
+        assert json.loads(failures.stdout)["tool_failures"] == [
+            {"tool": "bash", "failed_replies": 1, "exit_codes": [1]},
+            {"tool": "read_file", "failed_replies": 1, "exit_codes": []},
+        ]
+        assert "[exit code: 1]" not in failures.stdout
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
@@ -242,12 +262,12 @@ def main():
         )
         index = json.loads((backup / "index.json").read_text(encoding="utf-8"))
         assert {row["id"] for row in index} == {
-            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", fork_id,
+            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session", fork_id,
         }
         assert all((backup / row["file"]).is_file() for row in index)
         assert "Visible answer" in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
-        assert "Exported 6 sessions" in exported_all.stdout and not exported_all.stderr
+        assert "Exported 7 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"

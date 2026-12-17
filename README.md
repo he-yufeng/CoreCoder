@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.0k-line engine inside 4,474 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.0k-line engine inside 4,557 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-1969_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-2019_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~1,969 engine / 4,474 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,019 engine / 4,557 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 1,969 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 4,474 physical lines, 3,785 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,019 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 4,557 physical lines, 3,858 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -270,6 +270,8 @@ Run `corecoder --inspect-session ID --context --json` to check a saved buffer of
 Run `corecoder --inspect-session ID --file-activity --json` to see which files the stored history asked to read, write or edit. Each entry has `file_path`, `tool`, `requests` and `recorded_replies`; replies are counted only when they directly follow the requesting assistant message in the archive. A saved reply can be a refusal or an error, so the count never proves a file changed. Paths are shown exactly as the model wrote them, Bash and sub-agent side effects are excluded, and nothing on disk is opened or executed.
 
 Run `corecoder --inspect-session ID --tool-activity --json` to see which tools the stored history asked for, including Bash, MCP and agent tools that `--file-activity` leaves out. Each entry has `tool`, `requests` and `recorded_replies`, counted with the same pairing rule; a saved reply can be a refusal or an error, so it never proves the tool succeeded. Arguments, tool output and mangled records are ignored, nothing is opened or executed, and the two summaries can be requested together.
+
+Run `corecoder --inspect-session ID --tool-failures --json` to count saved replies that actually report failure. Each entry has `tool`, `failed_replies` and any nonzero shell `exit_codes`; explicit error/refusal prefixes, blocked calls and nonzero exits are counted, while successful output that merely contains the word "error" is not. Only replies to known tool calls are included, tool output is never printed, and it combines with the other inspection views without changing their JSON fields.
 
 To review a conversation without resuming it, run `corecoder --export-session ID > dialogue.md`. The UTF-8 Markdown includes retained user and assistant text in order. It leaves out internal summaries and structured tool data, does not change the archive, and needs no API key. Compacted turns are not recovered, and the text is not redacted.
 

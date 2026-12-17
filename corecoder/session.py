@@ -191,7 +191,7 @@ class ToolActivity:
 
 def _tool_call_batches(
     messages: list[dict],
-) -> Iterator[tuple[list[tuple[str, dict | None, str | None]], set[str]]]:
+) -> Iterator[tuple[list[tuple[str, dict | None, str | None]], set[str], list[dict]]]:
     """Yield (calls, reply_ids) for each stored assistant tool-call message.
 
     calls holds the top-level tool calls whose function name is a non-empty
@@ -226,13 +226,15 @@ def _tool_call_batches(
             call_id = call.get("id") if isinstance(call.get("id"), str) else None
             parsed.append((name, arguments, call_id))
         reply_ids = set()
+        replies = []
         probe = index + 1
         while probe < len(messages) and messages[probe].get("role") == "tool":
             call_id = messages[probe].get("tool_call_id")
             if isinstance(call_id, str):
                 reply_ids.add(call_id)
+            replies.append(messages[probe])
             probe += 1
-        yield parsed, reply_ids
+        yield parsed, reply_ids, replies
         index = probe
 
 
@@ -246,7 +248,7 @@ def file_activity(messages: list[dict]) -> list[FileActivity]:
     are ignored.
     """
     counts: dict[tuple[str, str], list[int]] = {}
-    for calls, reply_ids in _tool_call_batches(messages):
+    for calls, reply_ids, _replies in _tool_call_batches(messages):
         valid = []
         for tool, arguments, call_id in calls:
             if tool not in _FILE_TOOLS or arguments is None:
@@ -275,7 +277,7 @@ def tool_activity(messages: list[dict]) -> list[ToolActivity]:
     succeeded. Arguments, tool output and mangled records are ignored.
     """
     counts: dict[str, list[int]] = {}
-    for calls, reply_ids in _tool_call_batches(messages):
+    for calls, reply_ids, _replies in _tool_call_batches(messages):
         for tool, _arguments, call_id in calls:
             counts.setdefault(tool, [0, 0])[0] += 1
             if call_id is not None and call_id in reply_ids:
@@ -283,6 +285,62 @@ def tool_activity(messages: list[dict]) -> list[ToolActivity]:
     return [
         ToolActivity(tool, requests, replies)
         for tool, (requests, replies) in sorted(counts.items())
+    ]
+
+
+@dataclass(frozen=True)
+class ToolFailure:
+    """One tool and how many saved replies report failure."""
+
+    tool: str
+    failed_replies: int
+    exit_codes: tuple[int, ...]
+
+
+_FAILURE_PREFIXES = (
+    "Error:",
+    "Error running command:",
+    "Error executing ",
+    "Error running ",
+    "Permission denied:",
+    "Plan mode is on, so this call was refused:",
+    "Sub-agent error:",
+    "Sub-agent skipped:",
+    "⚠ Blocked:",
+)
+_EXIT_CODE_RE = re.compile(r"\[exit code: (-?\d+)]")
+
+
+def tool_failures(messages: list[dict]) -> list[ToolFailure]:
+    """Summarize saved replies that report failure without exposing their content.
+
+    Only replies to known tool calls are counted. Nonzero shell exit codes,
+    explicit error/refusal prefixes, and blocked calls count as failures;
+    arbitrary assistant text and successful command output containing the
+    word "error" do not. Non-string and mangled records are ignored.
+    """
+    counts: dict[str, list] = {}
+    for calls, reply_ids, replies in _tool_call_batches(messages):
+        tools = {
+            call_id: tool
+            for tool, _arguments, call_id in calls
+            if call_id is not None and call_id in reply_ids
+        }
+        for reply in replies:
+            tool = tools.get(reply.get("tool_call_id"))
+            content = reply.get("content")
+            if tool is None or not isinstance(content, str):
+                continue
+            exit_codes = {
+                int(raw) for raw in _EXIT_CODE_RE.findall(content) if int(raw) != 0
+            }
+            if not exit_codes and not content.startswith(_FAILURE_PREFIXES):
+                continue
+            count, codes = counts.setdefault(tool, [0, set()])
+            counts[tool] = [count + 1, codes | exit_codes]
+    return [
+        ToolFailure(tool, count, tuple(sorted(codes)))
+        for tool, (count, codes) in sorted(counts.items())
     ]
 
 
