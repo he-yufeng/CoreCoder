@@ -201,6 +201,52 @@ def test_compress_never_leaves_an_orphan_tool_reply():
             assert prev.get("role") == "tool" or prev.get("tool_calls"), f"orphan tool at {i}"
 
 
+def test_context_handles_nonstring_structured_content():
+    """Structured or non-string message bodies must not crash token checks or compaction."""
+    from corecoder.context import context_usage
+
+    structured = [{"type": "text", "text": "keep"}, {"type": "image_url", "image_url": {"url": "x"}}]
+    msgs = [
+        {"role": "user", "content": structured},
+        {"role": "assistant", "content": "plain reply " * 10},
+        {"role": "tool", "tool_call_id": "t0", "content": list(range(1600))},
+        {"role": "tool", "tool_call_id": "t1", "content": "line\n" * 600},
+        {"role": "user", "content": 42},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": {"nested": "value"}},
+    ]
+    assert estimate_tokens(msgs) == context_usage(msgs)["estimated_tokens"]
+
+    ctx = ContextManager(max_tokens=150)
+    # _split_prior_summary also tolerates non-string index 0 content.
+    assert ctx._split_prior_summary(msgs) == ("", msgs)
+    # Layer 1 snipping leaves structured content untouched and still snips long string tool output.
+    ctx._snip_tool_outputs(msgs)
+    assert isinstance(msgs[2]["content"], list)
+    assert "snipped to save context" in msgs[3]["content"]
+
+    # Layers 1/2/3 compaction succeed end-to-end with mixed structured and string content.
+    extra = [{"role": "user", "content": f"turn {i} " + "a" * 120} for i in range(12)]
+    combined = msgs + extra
+    before = estimate_tokens(combined)
+    assert ctx.maybe_compress(combined, None) is True
+    assert estimate_tokens(combined) <= before
+    assert len(combined) < len(msgs + extra)
+
+
+def test_split_prior_summary_preserves_valid_string_summary():
+    """Existing summary prefix is still carried verbatim across compressions."""
+    ctx = ContextManager(max_tokens=200)
+    msgs = [
+        {"role": "user", "content": f"{ctx._SUMMARY_MARKER}\nearlier fact"},
+        {"role": "assistant", "content": ctx._SUMMARY_ACK},
+        {"role": "user", "content": "recent question"},
+    ]
+    prior, rest = ctx._split_prior_summary(msgs)
+    assert prior == "earlier fact"
+    assert rest == [{"role": "user", "content": "recent question"}]
+
+
 # --- Session ---
 
 def test_session_save_load(tmp_path, monkeypatch):
