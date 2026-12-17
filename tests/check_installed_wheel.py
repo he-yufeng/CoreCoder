@@ -38,6 +38,15 @@ def main():
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
         env.update(HOME=work, USERPROFILE=work)
+        from corecoder.permissions import Permission
+
+        malformed_store = Path(work) / "malformed-permissions.json"
+        malformed_store.write_text('{"always": 123}', encoding="utf-8")
+        assert "non-interactive" in Permission(persist_path=malformed_store).check("bash", {})
+        malformed_store.write_text('{"always": ["bash", "", 42]}', encoding="utf-8")
+        permission = Permission(persist_path=malformed_store)
+        assert permission.check("bash", {}) is None
+        assert "non-interactive" in permission.check("edit_file", {})
         sessions = Path(work) / ".corecoder" / "sessions"
         sessions.mkdir(parents=True)
         original = sessions / "wheel-session.json"
