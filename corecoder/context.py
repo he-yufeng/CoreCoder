@@ -38,8 +38,8 @@ def _approx_tokens(text: str) -> int:
 def estimate_tokens(messages: list[dict]) -> int:
     total = 0
     for m in messages:
-        if m.get("content"):
-            total += _approx_tokens(m["content"])
+        if isinstance(content := m.get("content"), str) and content:
+            total += _approx_tokens(content)
         if m.get("tool_calls"):
             total += _approx_tokens(str(m["tool_calls"]))
     return total
@@ -109,8 +109,8 @@ class ContextManager:
         for m in messages:
             if m.get("role") != "tool":
                 continue
-            content = m.get("content", "")
-            if len(content) <= 1500:
+            content = m.get("content")
+            if not isinstance(content, str) or len(content) <= 1500:
                 continue
             lines = content.splitlines()
             if len(lines) <= 6:
@@ -165,7 +165,7 @@ class ContextManager:
         only the turns that arrived since.
         """
         if len(messages) >= 2 and messages[0].get("role") == "user":
-            head = messages[0].get("content") or ""
+            head = raw if isinstance(raw := messages[0].get("content"), str) else ""
             for marker in (cls._SUMMARY_MARKER, cls._COLLAPSE_MARKER):
                 if head.startswith(marker):
                     prior = head[len(marker):].lstrip("\n")
@@ -258,8 +258,7 @@ class ContextManager:
         parts = []
         for m in messages:
             role = m.get("role", "?")
-            text = m.get("content", "") or ""
-            if text:
+            if isinstance(text := m.get("content"), str) and text:
                 parts.append(f"[{role}] {text[:400]}")
         return "\n".join(parts)
 
@@ -271,7 +270,8 @@ class ContextManager:
         errors = []
 
         for m in messages:
-            text = m.get("content", "") or ""
+            if not isinstance(text := m.get("content"), str) or not text:
+                continue
             # extract file paths
             for match in re.finditer(r'[\w./\-]+\.\w{1,5}', text):
                 files_seen.add(match.group())
