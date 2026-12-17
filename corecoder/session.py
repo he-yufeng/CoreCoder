@@ -574,6 +574,53 @@ def list_sessions(
     return records[:limit] if limit is not None and limit > 0 else records
 
 
+@dataclass(frozen=True)
+class UsageReport:
+    """Recorded token usage summed across saved sessions."""
+
+    sessions: list[SavedSession]
+    sessions_without_usage: int
+    prompt_tokens: int
+    completion_tokens: int
+    models: dict[str, tuple[int, int]]
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+def session_usage_report(*, cwd: Path | None = None) -> UsageReport:
+    """Collect saved sessions with recorded usage, newest first."""
+    sessions: list[SavedSession] = []
+    without_usage = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    models: dict[str, tuple[int, int]] = {}
+    for metadata in list_sessions(cwd=cwd, limit=None):
+        try:
+            saved = read_session(metadata["id"])
+        except (ValueError, OSError):
+            continue
+        if saved.usage is None:
+            without_usage += 1
+            continue
+        sessions.append(saved)
+        prompt_tokens += saved.usage.prompt_tokens
+        completion_tokens += saved.usage.completion_tokens
+        for model, (prompt, completion) in saved.usage.models.items():
+            old_prompt, old_completion = models.get(model, (0, 0))
+            models[model] = (old_prompt + prompt, old_completion + completion)
+
+    sessions.sort(key=lambda saved: (saved.saved_at, saved.session_id), reverse=True)
+    return UsageReport(
+        sessions=sessions,
+        sessions_without_usage=without_usage,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        models=dict(sorted(models.items())),
+    )
+
+
 def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
     """Write every retained dialogue and an index into a new directory atomically."""
     destination = destination.resolve()
