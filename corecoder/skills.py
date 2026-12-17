@@ -21,8 +21,11 @@ def _skills_dir(cwd: Path) -> Path:
 
 def list_skills(cwd: Path) -> list[str]:
     """Names /skill accepts: directories under .corecoder/skills/ holding a SKILL.md."""
+    corecoder_dir = cwd / ".corecoder"
     root = _skills_dir(cwd)
-    if not root.is_dir():
+    if corecoder_dir.is_symlink() or root.is_symlink() or not root.is_dir():
+        return []
+    if not root.resolve().is_relative_to(cwd.resolve()):
         return []
     names = []
     for child in root.iterdir():
@@ -35,22 +38,33 @@ def list_skills(cwd: Path) -> list[str]:
 def load_skill(cwd: Path, name: str) -> str:
     """Return the Markdown body of one workspace skill, refusing anything unsafe."""
     # A name is one path segment; anything else could escape the skills directory.
-    if not name or name in (".", "..") or name != Path(name).name:
+    if (
+        not name
+        or name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or "\x00" in name
+        or name != Path(name).name
+    ):
         raise SkillError(f"Invalid skill name: {name!r}")
+    corecoder_dir = cwd / ".corecoder"
     root = _skills_dir(cwd)
     directory = root / name
     path = directory / "SKILL.md"
-    if directory.is_symlink() or path.is_symlink():
+    if corecoder_dir.is_symlink() or root.is_symlink() or directory.is_symlink() or path.is_symlink():
         raise SkillError(f"Skill '{name}' is a symlink; keep skills as regular files")
     if not path.is_file():
         raise SkillError(f"No skill named '{name}' (expected {path})")
     resolved = path.resolve()
-    if not resolved.is_relative_to(root.resolve()):
+    expected_root = cwd.resolve() / ".corecoder" / "skills"
+    if not resolved.is_relative_to(expected_root):
         raise SkillError(f"Skill '{name}' resolves outside {root}")
-    size = path.stat().st_size
-    if size > MAX_SKILL_BYTES:
-        raise SkillError(f"Skill '{name}' is {size:,} bytes; the limit is {MAX_SKILL_BYTES:,}")
     try:
+        size = path.stat().st_size
+        if size > MAX_SKILL_BYTES:
+            raise SkillError(f"Skill '{name}' is {size:,} bytes; the limit is {MAX_SKILL_BYTES:,}")
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         raise SkillError(f"Skill '{name}' is not UTF-8 text") from exc
+    except OSError as exc:
+        raise SkillError(f"Could not read skill '{name}': {exc}") from exc
