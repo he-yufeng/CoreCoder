@@ -34,6 +34,7 @@ from .session import (
     set_session_pinned,
     set_session_title,
     tool_activity,
+    tool_failures,
 )
 from .tools import ALL_TOOLS
 
@@ -78,6 +79,7 @@ def _parse_args():
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("--file-activity", action="store_true", help="With --inspect-session, summarize saved file requests offline")
     p.add_argument("--tool-activity", action="store_true", help="With --inspect-session, summarize saved tool requests offline")
+    p.add_argument("--tool-failures", action="store_true", help="With --inspect-session, summarize saved failed tool replies offline")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
     if (args.rename_session is None) != (args.title is None):
@@ -88,6 +90,8 @@ def _parse_args():
         p.error("--file-activity requires --inspect-session")
     if args.tool_activity and args.inspect_session is None:
         p.error("--tool-activity requires --inspect-session")
+    if args.tool_failures and args.inspect_session is None:
+        p.error("--tool-failures requires --inspect-session")
     if args.search_content and not (args.list_sessions or "").strip():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
@@ -152,6 +156,16 @@ def _show_tool_activity(activity: list):
         requests = f"{item.requests:,} request" + ("s" if item.requests != 1 else "")
         replies = f"{item.recorded_replies:,} recorded " + ("replies" if item.recorded_replies != 1 else "reply")
         console.print(f"  {item.tool}: {requests}, {replies}", markup=False)
+
+
+def _show_tool_failures(failures: list):
+    if not failures:
+        console.print("Tool failures: no failed tool replies.", markup=False)
+        return
+    console.print("Tool failures (saved replies only; no tool output is shown):", markup=False)
+    for item in failures:
+        codes = f" (exit codes: {', '.join(str(code) for code in item.exit_codes)})" if item.exit_codes else ""
+        console.print(f"  {item.tool}: {item.failed_replies} failed replies{codes}", markup=False)
 
 
 def _show_context(usage: dict, context: ContextManager | None = None):
@@ -234,6 +248,7 @@ def main():
         usage = context_usage(saved.messages) if args.context else None
         activity = file_activity(saved.messages) if args.file_activity else None
         tools = tool_activity(saved.messages) if args.tool_activity else None
+        failures = tool_failures(saved.messages) if args.tool_failures else None
         if args.json:
             payload = {"id": saved.session_id}
             if saved.title is not None:
@@ -260,6 +275,14 @@ def main():
                     }
                     for item in tools
                 ]
+            if failures is not None:
+                payload["tool_failures"] = [
+                    {
+                        "tool": item.tool, "failed_replies": item.failed_replies,
+                        "exit_codes": list(item.exit_codes),
+                    }
+                    for item in failures
+                ]
             print(json.dumps(payload))
         else:
             title = f"\nTitle: {saved.title}" if saved.title is not None else ""
@@ -274,6 +297,8 @@ def main():
                 _show_file_activity(activity)
             if tools is not None:
                 _show_tool_activity(tools)
+            if failures is not None:
+                _show_tool_failures(failures)
         return
 
     if args.export_all_sessions is not None:

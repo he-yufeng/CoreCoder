@@ -240,6 +240,67 @@ def test_tool_activity_option_is_only_valid_for_session_inspection(isolated_sess
     assert error.value.code == 2 and "--tool-activity requires --inspect-session" in capsys.readouterr().err
 
 
+def _tool_failure_history():
+    return [
+        {"role": "user", "content": "run checks"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "b1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "false"})}},
+            {"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"file_path": "missing"})}},
+            {"id": "b2", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "echo error"})}},
+        ]},
+        {"role": "tool", "tool_call_id": "b1", "content": "[exit code: 1]"},
+        {"role": "tool", "tool_call_id": "r1", "content": "Error: missing not found"},
+        {"role": "tool", "tool_call_id": "b2", "content": "error"},
+        {"role": "user", "content": "again"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "b1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "rm old"})}},
+        ]},
+        {"role": "tool", "tool_call_id": "b1", "content": "Permission denied: user refused"},
+    ]
+
+
+def test_inspect_tool_failures_counts_only_failed_replies(isolated_sessions, monkeypatch, capsys):
+    session.save_session(_tool_failure_history(), "fixture-model", "failures")
+    path = isolated_sessions / "failures.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "failures", "--tool-failures", "--json"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == "" and "Permission denied" not in output.out and "[exit code: 1]" not in output.out
+    assert json.loads(output.out)["tool_failures"] == [
+        {"tool": "bash", "failed_replies": 2, "exit_codes": [1]},
+        {"tool": "read_file", "failed_replies": 1, "exit_codes": []},
+    ]
+    assert path.read_bytes() == before
+
+
+def test_inspect_tool_failures_text_and_empty(isolated_sessions, monkeypatch, capsys):
+    session.save_session(_tool_failure_history(), "fixture-model", "failure-text")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "failure-text", "--tool-failures"])
+    cli.main()
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert "bash: 2 failed replies (exit codes: 1)" in output.out
+    assert "read_file: 1 failed replies" in output.out
+    assert "Permission denied" not in output.out and "[exit code: 1]" not in output.out
+
+    session.save_session([{"role": "user", "content": "no tools"}, {"role": "assistant", "content": "answer"}],
+                         "fixture-model", "quiet-failures")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "quiet-failures", "--tool-failures", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["tool_failures"] == []
+
+
+@pytest.mark.parametrize("other", [[], ["--list-sessions"], ["--resume", "old"]])
+def test_tool_failures_option_is_only_valid_for_session_inspection(isolated_sessions, monkeypatch, capsys, other):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--tool-failures", *other])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2 and "--tool-failures requires --inspect-session" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("left_tail,right_tail,shared,difference", [
     ([], [], 1, None),
     ([{"role": "assistant", "content": "private left"}], [], 1, None),
