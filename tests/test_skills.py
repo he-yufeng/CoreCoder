@@ -89,3 +89,40 @@ def test_load_rejects_non_utf8_content(tmp_path):
 
     with pytest.raises(SkillError, match="not UTF-8"):
         load_skill(tmp_path, "binary")
+
+
+def test_symlinked_skills_or_corecoder_dir_is_rejected(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "evil").mkdir(parents=True)
+    (outside / "evil" / "SKILL.md").write_text("# Escaped\n", encoding="utf-8")
+
+    proj_a = tmp_path / "proj_a"
+    (proj_a / ".corecoder").mkdir(parents=True)
+    os.symlink(outside, proj_a / ".corecoder" / "skills")
+    assert list_skills(proj_a) == []
+    with pytest.raises(SkillError, match="symlink"):
+        load_skill(proj_a, "evil")
+
+    outside_cc = tmp_path / "outside_cc"
+    (outside_cc / "skills" / "evil").mkdir(parents=True)
+    (outside_cc / "skills" / "evil" / "SKILL.md").write_text("# Escaped\n", encoding="utf-8")
+    proj_b = tmp_path / "proj_b"
+    proj_b.mkdir()
+    os.symlink(outside_cc, proj_b / ".corecoder")
+    assert list_skills(proj_b) == []
+    with pytest.raises(SkillError, match="symlink"):
+        load_skill(proj_b, "evil")
+
+
+@pytest.mark.parametrize("name", [r"a\b", r"..\review", "bad\x00name"])
+def test_load_rejects_backslashes_and_nul_bytes(tmp_path, name):
+    _write_skill(tmp_path, "review")
+    with pytest.raises(SkillError, match="Invalid skill name"):
+        load_skill(tmp_path, name)
+
+
+def test_valid_skill_name_punctuation_still_loads(tmp_path):
+    _write_skill(tmp_path, "my-skill_1.2", "# Valid\n")
+    assert list_skills(tmp_path) == ["my-skill_1.2"]
+    assert load_skill(tmp_path, "my-skill_1.2") == "# Valid\n"
+
