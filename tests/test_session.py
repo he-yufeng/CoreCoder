@@ -1,6 +1,7 @@
 import errno
 import json
 import signal
+from types import SimpleNamespace
 
 import pytest
 
@@ -174,3 +175,94 @@ def test_catalog_uses_resumable_filename_not_old_embedded_id(tmp_path, monkeypat
     entry, = session_module.list_sessions()
     assert entry["id"] == "renamed"
     assert load_session(entry["id"]) == ([], "m")
+
+
+def test_session_usage_roundtrips_and_survives_metadata_updates(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    usage = session_module.SessionUsage(
+        12, 5, {"gpt-4o-mini": (10, 4), "qwen3-max": (2, 1)},
+    )
+
+    sid = save_session([{"role": "user", "content": "hi"}], "gpt-4o-mini", "usage", usage=usage)
+    saved = session_module.read_session(sid)
+    assert saved.usage == usage
+    raw = json.loads((tmp_path / "usage.json").read_text(encoding="utf-8"))
+    assert raw["usage"] == {
+        "prompt_tokens": 12,
+        "completion_tokens": 5,
+        "models": {
+            "gpt-4o-mini": {"prompt_tokens": 10, "completion_tokens": 4},
+            "qwen3-max": {"prompt_tokens": 2, "completion_tokens": 1},
+        },
+    }
+
+    session_module.set_session_title(sid, "Cost review")
+    session_module.set_session_pinned(sid, True)
+    after = session_module.read_session(sid)
+    assert after.usage == usage and after.title == "Cost review" and after.pinned_at
+
+
+def test_malformed_or_missing_usage_does_not_break_reading(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    (tmp_path / "legacy.json").write_text(json.dumps({
+        "model": "m", "messages": [{"role": "user", "content": "hi"}],
+    }), encoding="utf-8")
+    assert session_module.read_session("legacy").usage is None
+
+    (tmp_path / "bad.json").write_text(json.dumps({
+        "model": "m", "messages": [],
+        "usage": {"prompt_tokens": True, "completion_tokens": 1},
+    }), encoding="utf-8")
+    assert session_module.read_session("bad").usage is None
+
+    (tmp_path / "partial.json").write_text(json.dumps({
+        "model": "m", "messages": [],
+        "usage": {
+            "prompt_tokens": 1, "completion_tokens": 2,
+            "models": {"ok": {"prompt_tokens": 3, "completion_tokens": 4}, "bad": "x"},
+        },
+    }), encoding="utf-8")
+    parsed = session_module.read_session("partial").usage
+    assert parsed == session_module.SessionUsage(3, 4, {"ok": (3, 4)})
+
+
+def test_fork_session_does_not_copy_parent_usage(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    parent_id = save_session(
+        [
+            {"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
+            {"role": "user", "content": "three"}, {"role": "assistant", "content": "four"},
+        ],
+        "m", "parent", usage=session_module.SessionUsage(9, 4, {"m": (9, 4)}),
+    )
+    parent = session_module.read_session(parent_id)
+    child_id = session_module.fork_session(parent, 2)
+    assert session_module.read_session(child_id).usage is None
+
+
+def test_usage_snapshot_and_apply_restore_llm_counters():
+    fake = SimpleNamespace(
+        model="gpt-4o-mini",
+        total_prompt_tokens=100,
+        total_completion_tokens=40,
+        _usage_by_model={"gpt-4o-mini": [80, 30], "deepseek-chat": [20, 10]},
+    )
+
+    snapshot = session_module.usage_snapshot(fake)
+    assert snapshot == session_module.SessionUsage(
+        100, 40, {"gpt-4o-mini": (80, 30), "deepseek-chat": (20, 10)},
+    )
+    restored = SimpleNamespace(model="other")
+    session_module.apply_usage(restored, snapshot)
+    assert restored.total_prompt_tokens == 100
+    assert restored.total_completion_tokens == 40
+    assert restored._usage_by_model == {"gpt-4o-mini": [80, 30], "deepseek-chat": [20, 10]}
+
+    class BareLLM:
+        model = "fallback-model"
+        total_prompt_tokens = 7
+        total_completion_tokens = 3
+
+    assert session_module.usage_snapshot(BareLLM()) == session_module.SessionUsage(
+        7, 3, {"fallback-model": (7, 3)},
+    )

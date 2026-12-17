@@ -293,3 +293,17 @@ def test_help_mentions_the_skill_commands(monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "/skills" in out and "/skill <name>" in out
+
+
+def test_save_persists_session_usage(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    agent = _agent([LLMResponse(content="two words")])
+    agent.chat("hi")
+
+    repl_with(monkeypatch, agent, ["/save", "quit"])
+
+    [saved] = tmp_path.glob("*.json")
+    record = session_module.read_session(saved.stem)
+    assert record.usage is not None
+    assert record.usage.completion_tokens == 2
+    assert record.usage.models == {"scripted-demo": (0, 2)}
