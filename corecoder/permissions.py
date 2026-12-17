@@ -37,8 +37,10 @@ class Permission:
         if persist_path is not None:
             try:
                 saved = json.loads(persist_path.read_text(encoding="utf-8"))
-                self._always = {t for t in saved.get("always", []) if isinstance(t, str)}
-            except (OSError, ValueError, AttributeError):
+                always = saved.get("always", []) if isinstance(saved, dict) else []
+                if isinstance(always, list):
+                    self._always = {t for t in always if isinstance(t, str) and t}
+            except (OSError, ValueError):
                 pass  # a missing or corrupt store just means nothing granted yet
 
     def check(self, tool_name: str, arguments: dict) -> str | None:

@@ -1,5 +1,7 @@
 """Consent gating for mutating tools: the Permission layer and its wiring."""
 
+import json
+
 from corecoder import Agent
 from corecoder.demo import ScriptedLLM
 from corecoder.llm import LLMResponse, ToolCall
@@ -127,6 +129,29 @@ def test_corrupt_permissions_store_is_ignored(tmp_path):
     store.write_text("{ nope", encoding="utf-8")
 
     assert "non-interactive" in Permission(persist_path=store).check("bash", {})
+
+
+def test_malformed_permissions_store_types_are_ignored(tmp_path):
+    store = tmp_path / "permissions.json"
+    for payload in (
+        {"always": 123},
+        {"always": None},
+        {"always": True},
+        {"always": "bash"},
+        {"always": {"bash": False}},
+        ["bash"],
+        "bash",
+        None,
+    ):
+        store.write_text(json.dumps(payload), encoding="utf-8")
+        perm = Permission(persist_path=store)
+        assert "non-interactive" in perm.check("bash", {})
+        assert "non-interactive" in perm.check("b", {})
+
+    store.write_text(json.dumps({"always": ["bash", "", 42]}), encoding="utf-8")
+    perm = Permission(persist_path=store)
+    assert perm.check("bash", {}) is None
+    assert "non-interactive" in perm.check("edit_file", {})
 
 
 def test_without_persist_path_nothing_is_written(tmp_path):
