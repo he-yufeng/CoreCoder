@@ -25,6 +25,7 @@ from .permissions import DEFAULT_STORE, Permission
 from .session import (
     SavedSession,
     SessionUsage,
+    UsageReport,
     apply_usage,
     common_message_prefix,
     export_all_sessions,
@@ -33,6 +34,7 @@ from .session import (
     list_sessions,
     read_session,
     save_session,
+    session_usage_report,
     set_session_pinned,
     set_session_title,
     tool_activity,
@@ -73,10 +75,11 @@ def _parse_args():
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
     sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
     sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
+    sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions or --inspect-session")
-    p.add_argument("--here", action="store_true", help="Limit --list-sessions or --export-all-sessions to this directory")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session or --usage-report")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions or --usage-report to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
@@ -102,10 +105,10 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.json and args.list_sessions is None and args.inspect_session is None:
-        p.error("--json requires --list-sessions or --inspect-session")
-    if args.here and args.list_sessions is None and args.export_all_sessions is None:
-        p.error("--here requires --list-sessions or --export-all-sessions")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report:
+        p.error("--json requires --list-sessions, --inspect-session or --usage-report")
+    if args.here and args.list_sessions is None and args.export_all_sessions is None and not args.usage_report:
+        p.error("--here requires --list-sessions, --export-all-sessions or --usage-report")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -121,6 +124,7 @@ def _parse_args():
             ("--pin-session", args.pin_session is not None),
             ("--unpin-session", args.unpin_session is not None),
             ("--rename-session", args.rename_session is not None),
+            ("--usage-report", args.usage_report),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
@@ -171,6 +175,74 @@ def _show_usage(usage: SessionUsage | None) -> None:
     elif usage.total_tokens:
         console.print("Estimated cost: unavailable (missing pricing for one or more models)", markup=False)
     for model, (prompt, completion) in sorted(usage.models.items()):
+        console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
+
+
+def _usage_report_payload(report: UsageReport) -> dict:
+    rows = []
+    for saved in report.sessions:
+        usage = saved.usage
+        row = {"id": saved.session_id}
+        if saved.title is not None:
+            row["title"] = saved.title
+        row.update({
+            "model": saved.model,
+            "saved_at": saved.saved_at,
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "total_tokens": usage.total_tokens,
+            "estimated_cost_usd": estimate_cost_for_usage(usage.models),
+        })
+        rows.append(row)
+    return {
+        "sessions": rows,
+        "sessions_without_usage": report.sessions_without_usage,
+        "totals": {
+            "sessions": len(report.sessions),
+            "prompt_tokens": report.prompt_tokens,
+            "completion_tokens": report.completion_tokens,
+            "total_tokens": report.total_tokens,
+            "estimated_cost_usd": estimate_cost_for_usage(report.models),
+            "models": {
+                model: {"prompt_tokens": prompt, "completion_tokens": completion}
+                for model, (prompt, completion) in report.models.items()
+            },
+        },
+    }
+
+
+def _show_usage_report(report: UsageReport) -> None:
+    if not report.sessions:
+        console.print("No saved sessions have recorded usage.", markup=False)
+        if report.sessions_without_usage:
+            console.print(f"Sessions without recorded usage: {report.sessions_without_usage}", markup=False)
+        return
+    count = len(report.sessions)
+    suffix = f" ({report.sessions_without_usage} without recorded usage)" if report.sessions_without_usage else ""
+    console.print(f"Usage report: {count} session{'s' if count != 1 else ''} with recorded usage{suffix}", markup=False)
+    for saved in report.sessions:
+        usage = saved.usage
+        cost = estimate_cost_for_usage(usage.models)
+        cost_text = f"~${cost:.4f}" if cost is not None else "cost unavailable"
+        title = f" {saved.title} |" if saved.title is not None else ""
+        console.print(
+            f"  {saved.session_id}{title} ({saved.model}, {saved.saved_at}): "
+            f"{usage.prompt_tokens} prompt + {usage.completion_tokens} completion = "
+            f"{usage.total_tokens} total, {cost_text}",
+            markup=False,
+            soft_wrap=True,
+        )
+    console.print(
+        f"Total: {report.prompt_tokens} prompt + {report.completion_tokens} completion = {report.total_tokens} total",
+        markup=False,
+        soft_wrap=True,
+    )
+    total_cost = estimate_cost_for_usage(report.models)
+    if total_cost is not None:
+        console.print(f"Estimated cost: ~${total_cost:.4f}", markup=False)
+    elif report.total_tokens:
+        console.print("Estimated cost: unavailable (missing pricing for one or more models)", markup=False)
+    for model, (prompt, completion) in report.models.items():
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
@@ -278,6 +350,14 @@ def main():
             print(json.dumps(list_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)))
         else:
             _show_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)
+        return
+
+    if args.usage_report:
+        report = session_usage_report(cwd=Path.cwd() if args.here else None)
+        if args.json:
+            print(json.dumps(_usage_report_payload(report)))
+        else:
+            _show_usage_report(report)
         return
 
     if args.inspect_session is not None:

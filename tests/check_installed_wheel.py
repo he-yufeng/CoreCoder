@@ -223,6 +223,34 @@ def main():
             capture_output=True, text=True, check=True, timeout=20,
         )
         assert json.loads(legacy_usage.stdout)["usage"] is None
+        aggregate_json = subprocess.run(
+            [cli, "--usage-report", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not aggregate_json.stderr
+        aggregate = json.loads(aggregate_json.stdout)
+        assert aggregate["sessions_without_usage"] == 4
+        assert [row["id"] for row in aggregate["sessions"]] == ["usage-session"]
+        assert aggregate["sessions"][0]["total_tokens"] == 1500
+        assert abs(aggregate["sessions"][0]["estimated_cost_usd"] - 0.00045) < 1e-12
+        assert aggregate["totals"]["sessions"] == 1
+        assert aggregate["totals"]["prompt_tokens"] == 1000 and aggregate["totals"]["completion_tokens"] == 500
+        assert abs(aggregate["totals"]["estimated_cost_usd"] - 0.00045) < 1e-12
+        assert aggregate["totals"]["models"] == {
+            "gpt-4o-mini": {"prompt_tokens": 1000, "completion_tokens": 500},
+        }
+        aggregate_text = subprocess.run(
+            [cli, "--usage-report"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not aggregate_text.stderr
+        assert "Usage report: 1 session with recorded usage (4 without recorded usage)" in aggregate_text.stdout
+        assert "usage-session (gpt-4o-mini, ?): 1000 prompt + 500 completion = 1500 total, ~$" in aggregate_text.stdout
+        assert "Total: 1000 prompt + 500 completion = 1500 total" in aggregate_text.stdout
+        assert "Estimated cost: ~$" in aggregate_text.stdout
+        assert "gpt-4o-mini: 1000 prompt + 500 completion" in aggregate_text.stdout
+        assert "usage check" not in aggregate_text.stdout and "usage check" not in aggregate_json.stdout
+        assert usage_fixture.read_bytes() == usage_before
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
@@ -361,6 +389,7 @@ def main():
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
+                      "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
                       "sessionExportAllExit": exported_all.returncode, "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 

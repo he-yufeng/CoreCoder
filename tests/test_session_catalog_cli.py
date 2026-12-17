@@ -1205,3 +1205,101 @@ def test_resume_restores_saved_usage_counters(isolated_sessions, monkeypatch):
     cli.main()
 
     assert observed == {"prompt": 12, "completion": 5, "models": {"saved-model": [12, 5]}}
+
+
+def test_usage_report_aggregates_saved_sessions(isolated_sessions, monkeypatch, capsys):
+    session.save_session(
+        [{"role": "user", "content": "first"}], "gpt-4o-mini", "alpha",
+        usage=session.SessionUsage(1000, 500, {"gpt-4o-mini": (1000, 500)}),
+    )
+    session.save_session(
+        [{"role": "user", "content": "second"}], "gpt-4.1-mini", "beta",
+        usage=session.SessionUsage(200, 100, {"gpt-4.1-mini": (200, 100)}),
+    )
+    session.save_session([], "fixture-model", "legacy")
+    before = {p.name: p.read_bytes() for p in isolated_sessions.iterdir()}
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report", "--json"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    payload = json.loads(output.out)
+    rows = {row["id"]: row for row in payload["sessions"]}
+    assert set(rows) == {"alpha", "beta"}
+    assert rows["alpha"] == {
+        "id": "alpha", "model": "gpt-4o-mini", "saved_at": rows["alpha"]["saved_at"],
+        "prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500,
+        "estimated_cost_usd": pytest.approx(0.00045),
+    }
+    assert rows["beta"]["total_tokens"] == 300
+    assert rows["beta"]["estimated_cost_usd"] == pytest.approx(0.00024)
+    assert payload["sessions_without_usage"] == 1
+    totals = payload["totals"]
+    assert totals["sessions"] == 2
+    assert (totals["prompt_tokens"], totals["completion_tokens"], totals["total_tokens"]) == (1200, 600, 1800)
+    assert totals["estimated_cost_usd"] == pytest.approx(0.00069)
+    assert totals["models"] == {
+        "gpt-4.1-mini": {"prompt_tokens": 200, "completion_tokens": 100},
+        "gpt-4o-mini": {"prompt_tokens": 1000, "completion_tokens": 500},
+    }
+    assert {p.name: p.read_bytes() for p in isolated_sessions.iterdir()} == before
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report"])
+    cli.main()
+    text = capsys.readouterr().out
+    assert "Usage report: 2 sessions with recorded usage (1 without recorded usage)" in text
+    assert "alpha (gpt-4o-mini," in text and "1500 total, ~$0.0004" in text
+    assert "Total: 1200 prompt + 600 completion = 1800 total" in text
+    assert "Estimated cost: ~$0.0007" in text
+    assert "gpt-4.1-mini: 200 prompt + 100 completion" in text
+    assert "first" not in text and "second" not in text
+
+
+def test_usage_report_respects_here_and_reports_unpriced(isolated_sessions, monkeypatch, capsys, tmp_path):
+    here, elsewhere = tmp_path / "here", tmp_path / "elsewhere"
+    here.mkdir()
+    elsewhere.mkdir()
+    session.save_session(
+        [], "unpriced-model", "here-session", cwd=str(here),
+        usage=session.SessionUsage(10, 2, {"unpriced-model": (10, 2)}),
+    )
+    session.save_session(
+        [], "gpt-4o-mini", "away-session", cwd=str(elsewhere),
+        usage=session.SessionUsage(100, 50, {"gpt-4o-mini": (100, 50)}),
+    )
+    monkeypatch.chdir(here)
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report", "--here", "--json"])
+
+    cli.main()
+
+    payload = json.loads(capsys.readouterr().out)
+    assert [row["id"] for row in payload["sessions"]] == ["here-session"]
+    assert payload["sessions"][0]["estimated_cost_usd"] is None
+    assert payload["totals"]["estimated_cost_usd"] is None
+    assert payload["totals"]["total_tokens"] == 12
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report", "--here"])
+    cli.main()
+    text = capsys.readouterr().out
+    assert "Estimated cost: unavailable" in text
+
+
+def test_usage_report_empty_and_invalid_combinations(isolated_sessions, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report", "--json"])
+    cli.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["sessions"] == []
+    assert payload["totals"]["sessions"] == 0
+    assert payload["totals"]["estimated_cost_usd"] == 0.0
+    assert not isolated_sessions.exists()
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report"])
+    cli.main()
+    assert "No saved sessions have recorded usage." in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage-report", "--resume", "old"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    assert "--usage-report cannot be combined" in capsys.readouterr().err
