@@ -1122,3 +1122,86 @@ def test_valid_resume_installs_history_and_selects_model_before_construction(
 
     assert created == [model]
     assert handled == [(history, model, prompt)]
+
+
+def test_inspect_usage_json_and_text(isolated_sessions, monkeypatch, capsys):
+    usage = session.SessionUsage(
+        1000, 500, {"gpt-4o-mini": (1000, 500)},
+    )
+    session.save_session([{"role": "user", "content": "cost check"}], "gpt-4o-mini", "cost", usage=usage)
+    path = isolated_sessions / "cost.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "cost", "--usage", "--json"])
+
+    cli.main()
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["usage"]["prompt_tokens"] == 1000
+    assert report["usage"]["completion_tokens"] == 500
+    assert report["usage"]["total_tokens"] == 1500
+    assert report["usage"]["estimated_cost_usd"] == pytest.approx(0.00045)
+    assert report["usage"]["models"] == {
+        "gpt-4o-mini": {"prompt_tokens": 1000, "completion_tokens": 500},
+    }
+    assert path.read_bytes() == before
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "cost", "--usage"])
+    cli.main()
+    text = capsys.readouterr().out
+    assert "Usage: 1000 prompt + 500 completion = 1500 total" in text
+    assert "Estimated cost: ~$0.0004" in text
+    assert "gpt-4o-mini: 1000 prompt + 500 completion" in text
+
+
+def test_inspect_usage_legacy_and_unpriced_models(isolated_sessions, monkeypatch, capsys):
+    session.save_session([], "fixture-model", "legacy-cost")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "legacy-cost", "--usage", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["usage"] is None
+
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "legacy-cost", "--usage"])
+    cli.main()
+    assert "Usage: not recorded" in capsys.readouterr().out
+
+    session.save_session(
+        [], "unpriced-model", "unpriced",
+        usage=session.SessionUsage(10, 2, {"unpriced-model": (10, 2)}),
+    )
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "unpriced", "--usage", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["usage"]["estimated_cost_usd"] is None
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "unpriced", "--usage"])
+    cli.main()
+    assert "Estimated cost: unavailable" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("other", [[], ["--list-sessions"], ["--resume", "old"]])
+def test_usage_option_is_only_valid_for_session_inspection(isolated_sessions, monkeypatch, capsys, other):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--usage", *other])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2 and "--usage requires --inspect-session" in capsys.readouterr().err
+
+
+def test_resume_restores_saved_usage_counters(isolated_sessions, monkeypatch):
+    history = [{"role": "user", "content": "continue"}]
+    usage = session.SessionUsage(12, 5, {"saved-model": (12, 5)})
+    sid = session.save_session(history, "saved-model", usage=usage)
+    observed = {}
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--resume", sid])
+    monkeypatch.setattr(cli.Config, "from_env", lambda: cli.Config(model="configured", api_key="fixture"))
+    monkeypatch.setattr(cli, "load_mcp_tools", list)
+    monkeypatch.setattr(cli, "load_hooks", list)
+    monkeypatch.setattr(cli, "DEFAULT_STORE", isolated_sessions / "permissions.json")
+    monkeypatch.setattr(cli, "LLM", lambda **kwargs: SimpleNamespace(model=kwargs["model"]))
+    monkeypatch.setattr(cli, "_repl", lambda agent, cfg: observed.update(
+        prompt=agent.llm.total_prompt_tokens,
+        completion=agent.llm.total_completion_tokens,
+        models=agent.llm._usage_by_model,
+    ))
+
+    cli.main()
+
+    assert observed == {"prompt": 12, "completion": 5, "models": {"saved-model": [12, 5]}}

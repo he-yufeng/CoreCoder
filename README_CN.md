@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.0k 行引擎、整包 4571 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.1k 行引擎、整包 4734 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2019_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-2122_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2019 行 / 整包 4571 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2122 行 / 整包 4734 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2019 行。连最外层的 CLI、配置、打包一起算，整个包 28 个文件、物理 4571 行、净 3872 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2122 行。连最外层的 CLI、配置、打包一起算，整个包 28 个文件、物理 4734 行、净 4015 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -94,9 +94,9 @@ corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完�
 ```
 corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       241 行   ← 从这里开始读
-├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   457 行
+├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   464 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  435 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 标题 / 置顶  605 行
 ├── permissions.py  改动类工具的用户授权                83 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
@@ -105,7 +105,7 @@ corecoder/
 ├── prompt.py       系统提示词                          54 行
 ├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                70 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        742 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        811 行
 ├── config.py       环境变量配置                        77 行
 ├── checkpoints.py  /undo 快照与回滚                     125 行
 ├── demo.py         离线端到端演示                       101 行
@@ -198,7 +198,7 @@ worker 名不能重复，依赖必须指向已有名字，循环依赖会在任�
 
 读懂之后，最自然的下一步就是 fork。起手不用伤筋动骨：
 
-- **换个你常用的模型。** 就是上面那两个环境变量，`llm.py`（457 行）是所有 provider 适配的入口。
+- **换个你常用的模型。** 就是上面那两个环境变量，`llm.py`（464 行）是所有 provider 适配的入口。
 - **加一件你自己的工具。** 照 `tools/base.py`（32 行）的工具基类写个新文件，跑测试、抓网页、调 LSP 都行，第二篇文章末尾手把手带你写第一个。
 - **改系统提示词。** `prompt.py` 才 54 行，改一句就能看到 agent 的脾气变了，是门槛最低的「改一处就有反馈」。
 - **直接当库 import。** 顶层导出了 `Agent`、`LLM`、`Config`，能嵌进你自己的程序：
@@ -272,6 +272,8 @@ corecoder --rename-session ID --title ""
 想看旧会话整体用过哪些工具，用 `corecoder --inspect-session ID --tool-activity --json`，它把 `--file-activity` 省略的 Bash、MCP 和 agent 工具也统计进来。每条记录包含 `tool`、`requests` 和 `recorded_replies`，配对规则相同；存档里的回复可能是拒绝或报错，所以不代表工具真的成功。参数、工具输出和损坏记录都被忽略，不会打开或执行任何东西。两个统计可以同时请求。
 
 想直接找出哪些工具回复真的失败，用 `corecoder --inspect-session ID --tool-failures --json`。每条记录包含 `tool`、`failed_replies` 和非零 shell `exit_codes`；只有明确的报错/拒绝前缀、被拦截调用和非零退出码才计入，正常输出里碰巧出现 error 一词不会误报。只统计能对上工具调用的回复，不打印工具输出，也可以和其他检查视图一起用，原有 JSON 字段不变。
+
+每次 `/save` 会把该会话累计的 provider 用量写进存档，`corecoder -r ID` 恢复这些计数，让 `/tokens` 重启后接着累计，fallback 模型的用量也分别保留。离线查看用 `corecoder --inspect-session ID --usage --json`：`usage` 对象包含 `prompt_tokens`、`completion_tokens`、`total_tokens`、`estimated_cost_usd`（任一已记录模型缺少价格时为 null）和按模型的计数。旧存档没有用量记录时返回 `usage: null`，文本视图显示 `Usage: not recorded`；不加 `--usage` 时原有 JSON 字段不变。
 
 想复盘对话但不想继续运行时，用 `corecoder --export-session ID > dialogue.md` 导出 UTF-8 Markdown。它按原序保留存档里仍有的用户和助手正文，不包括内部摘要和结构化工具数据，不修改存档，也不用 API key。已经被压缩掉的回合不会恢复，正文也不会自动脱敏。
 

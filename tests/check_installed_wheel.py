@@ -187,6 +187,42 @@ def main():
             {"tool": "read_file", "failed_replies": 1, "exit_codes": []},
         ]
         assert "[exit code: 1]" not in failures.stdout
+        usage_fixture = sessions / "usage-session.json"
+        usage_fixture.write_text(json.dumps({
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "usage check"}],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 500,
+                "models": {"gpt-4o-mini": {"prompt_tokens": 1000, "completion_tokens": 500}},
+            },
+        }), encoding="utf-8")
+        usage_before = usage_fixture.read_bytes()
+        usage_json = subprocess.run(
+            [cli, "--inspect-session", "usage-session", "--usage", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not usage_json.stderr
+        usage_report = json.loads(usage_json.stdout)["usage"]
+        assert usage_report["prompt_tokens"] == 1000
+        assert usage_report["completion_tokens"] == 500
+        assert usage_report["total_tokens"] == 1500
+        assert abs(usage_report["estimated_cost_usd"] - 0.00045) < 1e-12
+        assert usage_report["models"] == {
+            "gpt-4o-mini": {"prompt_tokens": 1000, "completion_tokens": 500},
+        }
+        usage_text = subprocess.run(
+            [cli, "--inspect-session", "usage-session", "--usage"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Usage: 1000 prompt + 500 completion = 1500 total" in usage_text.stdout
+        assert "gpt-4o-mini: 1000 prompt + 500 completion" in usage_text.stdout
+        assert usage_fixture.read_bytes() == usage_before
+        legacy_usage = subprocess.run(
+            [cli, "--inspect-session", "wheel-session", "--usage", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(legacy_usage.stdout)["usage"] is None
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
@@ -271,12 +307,13 @@ def main():
         )
         index = json.loads((backup / "index.json").read_text(encoding="utf-8"))
         assert {row["id"] for row in index} == {
-            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session", fork_id,
+            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session",
+            "usage-session", fork_id,
         }
         assert all((backup / row["file"]).is_file() for row in index)
         assert "Visible answer" in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
-        assert "Exported 7 sessions" in exported_all.stdout and not exported_all.stderr
+        assert "Exported 8 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"

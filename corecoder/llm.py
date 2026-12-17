@@ -109,6 +109,21 @@ def _load_pricing() -> dict:
     return pricing
 
 
+def estimate_cost_for_usage(model_usage: dict[str, tuple[int, int]]) -> float | None:
+    """Estimate USD cost for per-model token totals, or None if a model has no price."""
+    pricing = _load_pricing()
+    cost = 0.0
+    for model, (prompt_tokens, completion_tokens) in model_usage.items():
+        if not prompt_tokens and not completion_tokens:
+            continue
+        rates = pricing.get(model)
+        if rates is None:
+            return None
+        input_rate, output_rate = rates
+        cost += prompt_tokens * input_rate / 1_000_000 + completion_tokens * output_rate / 1_000_000
+    return cost
+
+
 def _adapt_rejected_param(params: dict, exc: BadRequestError) -> bool:
     """Translate or drop one parameter a provider rejected with a 400.
 
@@ -163,17 +178,9 @@ class LLM:
         else:
             # Keep lightweight LLM.__new__ embedders and older pickled objects valid.
             model_usage = [(self.model, self.total_prompt_tokens, self.total_completion_tokens)]
-        pricing = _load_pricing()
-        cost = 0.0
-        for model, prompt_tokens, completion_tokens in model_usage:
-            if not prompt_tokens and not completion_tokens:
-                continue
-            rates = pricing.get(model)
-            if rates is None:
-                return None
-            input_rate, output_rate = rates
-            cost += prompt_tokens * input_rate / 1_000_000 + completion_tokens * output_rate / 1_000_000
-        return cost
+        return estimate_cost_for_usage(
+            {model: (prompt_tokens, completion_tokens) for model, prompt_tokens, completion_tokens in model_usage},
+        )
 
     def _check_budget(self):
         budget = getattr(self, "max_cost_usd", None)

@@ -19,11 +19,13 @@ from .config import Config
 from .context import ContextManager, context_usage
 from .hooks import load_hooks
 from .instructions import ProjectInstructionsError, load_project_instructions
-from .llm import LLM, LiteLLM
+from .llm import LLM, LiteLLM, estimate_cost_for_usage
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
 from .session import (
     SavedSession,
+    SessionUsage,
+    apply_usage,
     common_message_prefix,
     export_all_sessions,
     file_activity,
@@ -35,6 +37,7 @@ from .session import (
     set_session_title,
     tool_activity,
     tool_failures,
+    usage_snapshot,
 )
 from .tools import ALL_TOOLS
 
@@ -80,6 +83,7 @@ def _parse_args():
     p.add_argument("--file-activity", action="store_true", help="With --inspect-session, summarize saved file requests offline")
     p.add_argument("--tool-activity", action="store_true", help="With --inspect-session, summarize saved tool requests offline")
     p.add_argument("--tool-failures", action="store_true", help="With --inspect-session, summarize saved failed tool replies offline")
+    p.add_argument("--usage", action="store_true", help="With --inspect-session, show recorded token usage and estimated cost offline")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
     if (args.rename_session is None) != (args.title is None):
@@ -92,6 +96,8 @@ def _parse_args():
         p.error("--tool-activity requires --inspect-session")
     if args.tool_failures and args.inspect_session is None:
         p.error("--tool-failures requires --inspect-session")
+    if args.usage and args.inspect_session is None:
+        p.error("--usage requires --inspect-session")
     if args.search_content and not (args.list_sessions or "").strip():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
@@ -134,6 +140,38 @@ def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: 
     for s in sessions:
         title = f"{s['title']} | " if s.get("title") else ""
         console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {title}{s['preview']}", markup=False)
+
+
+def _usage_payload(usage: SessionUsage | None) -> dict | None:
+    if usage is None:
+        return None
+    return {
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "total_tokens": usage.total_tokens,
+        "estimated_cost_usd": estimate_cost_for_usage(usage.models),
+        "models": {
+            model: {"prompt_tokens": prompt, "completion_tokens": completion}
+            for model, (prompt, completion) in sorted(usage.models.items())
+        },
+    }
+
+
+def _show_usage(usage: SessionUsage | None) -> None:
+    if usage is None:
+        console.print("Usage: not recorded", markup=False)
+        return
+    console.print(
+        f"Usage: {usage.prompt_tokens} prompt + {usage.completion_tokens} completion = {usage.total_tokens} total",
+        markup=False,
+    )
+    cost = estimate_cost_for_usage(usage.models)
+    if cost is not None:
+        console.print(f"Estimated cost: ~${cost:.4f}", markup=False)
+    elif usage.total_tokens:
+        console.print("Estimated cost: unavailable (missing pricing for one or more models)", markup=False)
+    for model, (prompt, completion) in sorted(usage.models.items()):
+        console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
 def _show_file_activity(activity: list):
@@ -283,6 +321,8 @@ def main():
                     }
                     for item in failures
                 ]
+            if args.usage:
+                payload["usage"] = _usage_payload(saved.usage)
             print(json.dumps(payload))
         else:
             title = f"\nTitle: {saved.title}" if saved.title is not None else ""
@@ -299,6 +339,8 @@ def main():
                 _show_tool_activity(tools)
             if failures is not None:
                 _show_tool_failures(failures)
+            if args.usage:
+                _show_usage(saved.usage)
         return
 
     if args.export_all_sessions is not None:
@@ -391,6 +433,8 @@ def main():
         max_cost_usd=config.max_cost_usd,
         on_fallback=lambda model: err_console.print(f"[dim]Using fallback model: {model}[/dim]"),
     )
+    if saved is not None and saved.usage is not None:
+        apply_usage(llm, saved.usage)
     # consent layer: ask in the REPL, refuse in one-shot mode, --yes skips it
     if args.yes:
         permission = Permission(allow_all=True)
@@ -573,7 +617,7 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 console.print(f"[dim]Nothing to compress ({before} tokens, {len(agent.messages)} messages)[/dim]")
             continue
         if user_input == "/save":
-            session_id = save_session(agent.messages, config.model, cwd=str(cwd))
+            session_id = save_session(agent.messages, config.model, cwd=str(cwd), usage=usage_snapshot(agent.llm))
             console.print(f"[green]Session saved: {session_id}[/green]")
             console.print(f"Resume with: corecoder -r {session_id}")
             continue

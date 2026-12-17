@@ -12,7 +12,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile, mkdtemp
 
@@ -56,31 +56,136 @@ def _session_path(session_id: str) -> Path:
     return path
 
 
-def save_session(messages: list[dict], model: str, session_id: str | None = None, *, cwd: str | None = None) -> str:
+@dataclass(frozen=True)
+class SessionUsage:
+    """Recorded provider token usage for one saved session."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    models: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+def _nonneg_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _parse_usage(value: object) -> SessionUsage | None:
+    if not isinstance(value, dict):
+        return None
+    prompt = value.get("prompt_tokens")
+    completion = value.get("completion_tokens")
+    if not _nonneg_int(prompt) or not _nonneg_int(completion):
+        return None
+    models: dict[str, tuple[int, int]] = {}
+    raw_models = value.get("models")
+    if isinstance(raw_models, dict):
+        for name, counts in raw_models.items():
+            if not isinstance(name, str) or not name:
+                continue
+            if isinstance(counts, dict):
+                p_tokens = counts.get("prompt_tokens")
+                c_tokens = counts.get("completion_tokens")
+            elif isinstance(counts, (list, tuple)) and len(counts) == 2:
+                p_tokens, c_tokens = counts
+            else:
+                continue
+            if _nonneg_int(p_tokens) and _nonneg_int(c_tokens):
+                models[name] = (int(p_tokens), int(c_tokens))
+    prompt_total = max(prompt, sum(p for p, _ in models.values()))
+    completion_total = max(completion, sum(c for _, c in models.values()))
+    return SessionUsage(prompt_total, completion_total, models)
+
+
+def _serialize_usage(usage: SessionUsage) -> dict:
+    return {
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "models": {
+            name: {"prompt_tokens": prompt, "completion_tokens": completion}
+            for name, (prompt, completion) in sorted(usage.models.items())
+        },
+    }
+
+
+def usage_snapshot(llm) -> SessionUsage:
+    """Capture an LLM object's accumulated usage into a serializable value."""
+    prompt = getattr(llm, "total_prompt_tokens", 0)
+    completion = getattr(llm, "total_completion_tokens", 0)
+    prompt = int(prompt) if _nonneg_int(prompt) else 0
+    completion = int(completion) if _nonneg_int(completion) else 0
+    models: dict[str, tuple[int, int]] = {}
+    raw_models = getattr(llm, "_usage_by_model", None)
+    if isinstance(raw_models, dict):
+        for name, counts in raw_models.items():
+            if not isinstance(name, str) or not name:
+                continue
+            if isinstance(counts, (list, tuple)) and len(counts) >= 2:
+                p_tokens, c_tokens = counts[0], counts[1]
+                if _nonneg_int(p_tokens) and _nonneg_int(c_tokens):
+                    models[name] = (int(p_tokens), int(c_tokens))
+    if not models and (prompt or completion):
+        model = getattr(llm, "model", None)
+        if isinstance(model, str) and model:
+            models[model] = (prompt, completion)
+    return SessionUsage(prompt, completion, models)
+
+
+def apply_usage(llm, usage: SessionUsage | None) -> None:
+    """Restore saved usage counters onto an LLM-like object."""
+    if usage is None:
+        return
+    for name, value in (
+        ("total_prompt_tokens", usage.prompt_tokens),
+        ("total_completion_tokens", usage.completion_tokens),
+        ("_usage_by_model", {model: [p, c] for model, (p, c) in usage.models.items()}),
+    ):
+        try:
+            setattr(llm, name, value)
+        except (AttributeError, TypeError):
+            pass
+
+
+def save_session(
+    messages: list[dict], model: str, session_id: str | None = None, *,
+    cwd: str | None = None, usage: SessionUsage | None = None,
+) -> str:
     """Save conversation to disk. Returns the session ID."""
-    return _write_session(messages, model, _normalize_session_id(session_id), create_only=False, cwd=cwd)
+    return _write_session(
+        messages, model, _normalize_session_id(session_id), create_only=False,
+        cwd=cwd, usage=usage,
+    )
 
 
 def _write_session(
     messages: list[dict], model: str, session_id: str, *, create_only: bool, cwd: str | None,
     pinned_at: str | None = None, preserve_pinned: bool = True,
     title: str | None = None, preserve_title: bool = True,
+    usage: SessionUsage | None = None, preserve_usage: bool = True,
 ) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
-    if (preserve_pinned or preserve_title) and not create_only:
+    existing: dict = {}
+    if not create_only and (preserve_pinned or preserve_title or (preserve_usage and usage is None)):
         try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            existing = {}
-        if isinstance(existing, dict):
-            if preserve_pinned and isinstance(existing.get("pinned_at"), str):
-                pinned_at = existing["pinned_at"]
-            if preserve_title and isinstance(existing.get("title"), str):
-                try:
-                    title = _validate_session_title(existing["title"])
-                except ValueError:
-                    title = None
+            loaded = {}
+        if isinstance(loaded, dict):
+            existing = loaded
+    if existing:
+        if preserve_pinned and isinstance(existing.get("pinned_at"), str):
+            pinned_at = existing["pinned_at"]
+        if preserve_title and isinstance(existing.get("title"), str):
+            try:
+                title = _validate_session_title(existing["title"])
+            except ValueError:
+                title = None
+        if preserve_usage and usage is None:
+            usage = _parse_usage(existing.get("usage"))
     data = {
         "id": session_id,
         "model": model,
@@ -93,6 +198,8 @@ def _write_session(
         data["pinned_at"] = pinned_at
     if title:
         data["title"] = title
+    if usage is not None:
+        data["usage"] = _serialize_usage(usage)
 
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     staged = None
@@ -128,6 +235,7 @@ class SavedSession:
     cwd: str | None = None
     pinned_at: str | None = None
     title: str | None = None
+    usage: SessionUsage | None = None
 
     def retained_turn_starts(self) -> list[int]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
@@ -376,11 +484,15 @@ def read_session(session_id: str) -> SavedSession:
             title = _validate_session_title(raw_title)
         except ValueError:
             pass
+    usage = _parse_usage(data.get("usage"))
+    if usage is not None and not usage.models and usage.total_tokens:
+        usage = SessionUsage(usage.prompt_tokens, usage.completion_tokens, {model: (usage.prompt_tokens, usage.completion_tokens)})
     return SavedSession(
         path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
         cwd if isinstance(cwd, str) else None,
         pinned_at if isinstance(pinned_at, str) and pinned_at else None,
         title,
+        usage,
     )
 
 
