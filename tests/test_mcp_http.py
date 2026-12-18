@@ -50,7 +50,13 @@ def server(request):
                     time.sleep(0.3)
                 result = {"protocolVersion": settings["version"], "capabilities": {"tools": {}}}
             elif method == "tools/list":
-                result = {"tools": [{"name": "echo", "description": "Echo text", "inputSchema": {"type": "object"}}]}
+                if settings.get("tool_pages") == "two":
+                    if request.get("params", {}).get("cursor") is None:
+                        result = {"tools": [{"name": "echo", "description": "Echo text", "inputSchema": {"type": "object"}}], "nextCursor": "page-2"}
+                    else:
+                        result = {"tools": [{"name": "second", "description": "Second page", "inputSchema": {"type": "object"}}]}
+                else:
+                    result = {"tools": [{"name": "echo", "description": "Echo text", "inputSchema": {"type": "object"}}]}
             else:
                 result = {"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}]}
             if mode == "late_error":
@@ -164,6 +170,17 @@ def test_url_server_registers_normal_mcp_tools(server, tmp_path):
         assert headers["Mcp-Session-Id"] == "session-one"
         assert headers["MCP-Protocol-Version"] == "2025-06-18"
     assert Permission().check(tools[0].name, {}) is not None
+
+
+def test_paginated_tools_list_loads_every_page(server, tmp_path):
+    _, calls, _, settings = server
+    settings["tool_pages"] = "two"
+    tools = load(server, tmp_path)
+
+    assert [tool.name for tool in tools] == ["mcp__remote__echo", "mcp__remote__second"]
+    assert [request["method"] for request, _ in calls] == [
+        "initialize", "notifications/initialized", "tools/list", "tools/list"
+    ]
 
 
 def test_negotiated_protocol_and_stateless_server(server, tmp_path):

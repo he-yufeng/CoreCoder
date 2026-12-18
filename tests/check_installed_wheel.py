@@ -348,6 +348,37 @@ def main():
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
                                  capture_output=True, text=True, check=False)
         assert invalid.returncode == 1 and "invalid session file" in invalid.stderr.lower(), invalid
+        paged_server = Path(work) / "paged_mcp.py"
+        paged_server.write_text(
+            "import json, sys\n"
+            "for line in sys.stdin:\n"
+            "    msg = json.loads(line)\n"
+            "    if 'id' not in msg:\n"
+            "        continue\n"
+            "    if msg['method'] == 'initialize':\n"
+            "        result = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}}\n"
+            "    elif msg['method'] == 'tools/list':\n"
+            "        cursor = (msg.get('params') or {}).get('cursor')\n"
+            "        if cursor is None:\n"
+            "            result = {'tools': [{'name': 'first'}], 'nextCursor': 'page-2'}\n"
+            "        else:\n"
+            "            result = {'tools': [{'name': 'second'}]}\n"
+            "    else:\n"
+            "        result = {}\n"
+            "    print(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}), flush=True)\n",
+            encoding="utf-8",
+        )
+        paged_config = Path(work) / "mcp.json"
+        paged_config.write_text(json.dumps({"mcpServers": {"paged": {
+            "command": sys.executable, "args": [str(paged_server)],
+        }}}), encoding="utf-8")
+        from corecoder import mcp as installed_mcp
+
+        loaded_tools = installed_mcp.load_mcp_tools(paged_config)
+        assert [tool.name for tool in loaded_tools] == ["mcp__paged__first", "mcp__paged__second"]
+        for client in installed_mcp._live_clients:
+            client.close()
+        installed_mcp._live_clients.clear()
         # The package is already imported from site-packages; this path is only for test fixtures.
         sys.path.insert(0, str(checkout))
         import pytest
@@ -390,7 +421,8 @@ def main():
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
-                      "sessionExportAllExit": exported_all.returncode, "resourceTestsExit": result}, indent=2))
+                      "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
+                      "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 
 

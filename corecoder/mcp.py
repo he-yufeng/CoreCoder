@@ -30,6 +30,7 @@ CONFIG_FILE = Path.home() / ".corecoder" / "mcp.json"
 PROTOCOL_VERSION = "2025-06-18"
 INIT_TIMEOUT = 15  # seconds for initialize + tools/list at startup
 CALL_TIMEOUT = 60  # seconds for one tools/call
+MAX_TOOL_PAGES = 100  # bound tools/list pagination from a misbehaving server
 CANCEL_TIMEOUT = 2  # seconds for a best-effort cancellation notification
 _RESOURCE_RESULT_LIMIT = 32_768  # characters returned to the agent per resource request
 
@@ -103,12 +104,32 @@ class MCPClient:
             raise MCPError("MCP prompts capability must be an object")
         self._notify("notifications/initialized")
         # Keep legacy tools-only servers working, without requiring tools on a resource server.
-        listed = self._request("tools/list", {}, INIT_TIMEOUT) if "tools" in capabilities or not (resources or prompts) else {}
-        self.tools = [MCPTool(self, t) for t in listed.get("tools", [])]
+        listed = self._list_tools() if "tools" in capabilities or not (resources or prompts) else []
+        self.tools = [MCPTool(self, t) for t in listed]
         if resources:
             self.tools.append(MCPResourceTool(self, {tool.name for tool in self.tools}))
         if prompts:
             self.tools.append(MCPPromptTool(self, {tool.name for tool in self.tools}))
+
+    def _list_tools(self) -> list[dict]:
+        """Collect every tools/list page, rejecting malformed or repeating cursors."""
+        tools: list[dict] = []
+        cursor = None
+        seen: set[str] = set()
+        for _ in range(MAX_TOOL_PAGES):
+            params = {} if cursor is None else {"cursor": cursor}
+            listed = self._request("tools/list", params, INIT_TIMEOUT)
+            if not isinstance(listed, dict) or not isinstance(listed.get("tools", []), list):
+                raise MCPError("MCP tools/list must return a tools list")
+            tools.extend(listed.get("tools", []))
+            next_cursor = listed.get("nextCursor")
+            if next_cursor is None:
+                return tools
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen:
+                raise MCPError("MCP tools/list returned an invalid nextCursor")
+            seen.add(next_cursor)
+            cursor = next_cursor
+        raise MCPError(f"MCP tools/list exceeded {MAX_TOOL_PAGES} pages")
 
     @property
     def error(self) -> MCPError | None:
