@@ -389,6 +389,7 @@ def main():
                     "-q",
                     "--import-mode=importlib",
                     str(checkout / "tests/test_mcp_resources.py"),
+                    str(checkout / "tests/test_session_lifecycle.py"),
                     str(checkout / "tests/test_budget.py"),
                     str(checkout / "tests/test_multi_agent.py"),
                     str(checkout / "tests/test_instructions.py"),

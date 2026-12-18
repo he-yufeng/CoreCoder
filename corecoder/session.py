@@ -149,6 +149,11 @@ def apply_usage(llm, usage: SessionUsage | None) -> None:
             pass
 
 
+def reset_usage(llm) -> None:
+    """Clear accumulated provider usage after a conversation reset."""
+    apply_usage(llm, SessionUsage(0, 0, {}))
+
+
 def save_session(
     messages: list[dict], model: str, session_id: str | None = None, *,
     cwd: str | None = None, usage: SessionUsage | None = None,

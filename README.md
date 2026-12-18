@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.2k-line engine inside 4,882 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.2k-line engine inside 4,897 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2162_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-2165_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,162 engine / 4,882 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,165 engine / 4,897 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,162 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 4,882 physical lines, 4,150 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,165 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 4,897 physical lines, 4,163 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -96,7 +96,7 @@ corecoder/
 ├── agent.py        agent loop + parallel tool exec       241 lines   ← start here
 ├── llm.py          streaming client + retry + cost + budget 464 lines
 ├── context.py      context compaction and usage estimate  288 lines
-├── session.py      save / resume / fork / export / title / pin  652 lines
+├── session.py      save / resume / fork / export / title / pin  657 lines
 ├── permissions.py  consent for mutating tools              83 lines
 ├── hooks.py        Pre/PostToolUse shell hooks             87 lines
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
@@ -105,7 +105,7 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       891 lines
+├── cli.py          REPL + slash commands + one-shot       901 lines
 ├── config.py       env-var config                          77 lines
 ├── checkpoints.py  /undo snapshot and restore              125 lines
 ├── demo.py         offline end-to-end demo                 101 lines
@@ -225,13 +225,13 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 
 ```
 /model <name>    switch model
-/compact         compact the context by hand
+/compact         force a compaction pass by hand (even below automatic thresholds)
 /tokens          token usage and cost estimate
 /context         current context estimate and compaction thresholds
 /diff            files changed this session
 /undo            revert the most recent file change
 /plan            toggle plan mode (read-only, then a plan to approve)
-/save  /sessions save / list sessions
+/save  /sessions update or create the current save / list sessions
 /pin  /unpin     pin or unpin the saved session
 /skills          list workspace skills (.corecoder/skills/<name>/SKILL.md)
 /skill <name>    preview a skill; add a task after the name to run it
@@ -273,7 +273,7 @@ Run `corecoder --inspect-session ID --tool-activity --json` to see which tools t
 
 Run `corecoder --inspect-session ID --tool-failures --json` to count saved replies that actually report failure. Each entry has `tool`, `failed_replies` and any nonzero shell `exit_codes`; explicit error/refusal prefixes, blocked calls and nonzero exits are counted, while successful output that merely contains the word "error" is not. Only replies to known tool calls are included, tool output is never printed, and it combines with the other inspection views without changing their JSON fields.
 
-Every `/save` records the session's cumulative provider usage, and `corecoder -r ID` restores it so `/tokens` continues across restarts, including fallback-model totals. Read it offline with `corecoder --inspect-session ID --usage --json`: the `usage` object has `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd` (null if any recorded model has no price) and per-model counts. Sessions saved before usage was recorded return `usage: null`, or `Usage: not recorded` in the text view; without `--usage` the existing JSON fields are unchanged.
+Every `/save` records the session's cumulative provider usage and updates the current archive after the first save, keeping its title, pin and directory; `/reset` clears the messages and the accumulated usage for a fresh session, and `corecoder -r ID` restores usage so `/tokens` continues across restarts, including fallback-model totals. Read it offline with `corecoder --inspect-session ID --usage --json`: the `usage` object has `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd` (null if any recorded model has no price) and per-model counts. Sessions saved before usage was recorded return `usage: null`, or `Usage: not recorded` in the text view; without `--usage` the existing JSON fields are unchanged.
 
 To add up usage across saved sessions, run `corecoder --usage-report [--json] [--here]`. It reads local archives offline, prints per-session and per-model token totals, and estimates cost with the same pricing table as `--usage`; a missing price gives `null` in JSON or `cost unavailable` in text. Sessions without recorded usage are counted separately, `--here` limits the report to the current directory, and no message text is printed or changed.
 
