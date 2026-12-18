@@ -1303,3 +1303,89 @@ def test_usage_report_empty_and_invalid_combinations(isolated_sessions, monkeypa
         cli.main()
     assert error.value.code == 2
     assert "--usage-report cannot be combined" in capsys.readouterr().err
+
+
+def test_usage_report_since_until_filters_sessions_inclusively(isolated_sessions, monkeypatch, capsys):
+    session.save_session(
+        [], "gpt-4o-mini", "alpha",
+        usage=session.SessionUsage(100, 50, {"gpt-4o-mini": (100, 50)}),
+    )
+    session.save_session(
+        [], "gpt-4o-mini", "beta",
+        usage=session.SessionUsage(200, 100, {"gpt-4o-mini": (200, 100)}),
+    )
+    session.save_session(
+        [], "gpt-4o-mini", "gamma",
+        usage=session.SessionUsage(300, 150, {"gpt-4o-mini": (300, 150)}),
+    )
+    session.save_session(
+        [], "gpt-4o-mini", "delta",
+        usage=session.SessionUsage(400, 200, {"gpt-4o-mini": (400, 200)}),
+    )
+    session.save_session([], "gpt-4o-mini", "legacy-feb")
+    session.save_session(
+        [], "gpt-4o-mini", "unknown",
+        usage=session.SessionUsage(50, 25, {"gpt-4o-mini": (50, 25)}),
+    )
+    stamps = {
+        "alpha": "2026-01-31 23:00:00",
+        "beta": "2026-02-01 00:00:00",
+        "gamma": "2026-02-28 23:59:59",
+        "delta": "2026-03-01 00:00:00",
+        "legacy-feb": "2026-02-15 12:00:00",
+        "unknown": "?",
+    }
+    for sid, stamp in stamps.items():
+        path = isolated_sessions / f"{sid}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["saved_at"] = stamp
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    monkeypatch.setattr(sys, "argv", [
+        "corecoder", "--usage-report", "--since", "2026-02-01",
+        "--until", "2026-02-28", "--json",
+    ])
+    cli.main()
+
+    payload = json.loads(capsys.readouterr().out)
+    assert [row["id"] for row in payload["sessions"]] == ["gamma", "beta"]
+    assert payload["sessions_without_usage"] == 1
+    assert payload["totals"]["sessions"] == 2
+    assert (payload["totals"]["prompt_tokens"], payload["totals"]["completion_tokens"]) == (500, 250)
+    assert payload["since"] == "2026-02-01"
+    assert payload["until"] == "2026-02-28"
+
+    monkeypatch.setattr(sys, "argv", [
+        "corecoder", "--usage-report", "--since", "2026-02-01",
+        "--until", "2026-02-01",
+    ])
+    cli.main()
+    text = capsys.readouterr().out
+    assert "Usage report [2026-02-01 to 2026-02-01]: 1 session with recorded usage" in text
+    assert "beta (gpt-4o-mini," in text and "alpha" not in text and "gamma" not in text
+    assert "legacy-feb" not in text and "unknown" not in text
+
+
+def test_usage_report_rejects_bad_window_and_requires_usage_report(isolated_sessions, monkeypatch, capsys):
+    for argv in (
+        ["corecoder", "--since", "2026-01-01"],
+        ["corecoder", "--until", "2026-01-31"],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == 2
+        assert "requires --usage-report" in capsys.readouterr().err
+
+    for argv in (
+        ["corecoder", "--usage-report", "--since", "2026-2-1"],
+        ["corecoder", "--usage-report", "--since", "2026-02-30"],
+        ["corecoder", "--usage-report", "--since", "2026-03-01", "--until", "2026-02-01"],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == 2
+        captured = capsys.readouterr()
+        assert not captured.out
+        assert "since" in captured.err
