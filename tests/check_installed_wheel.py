@@ -251,6 +251,25 @@ def main():
         assert "gpt-4o-mini: 1000 prompt + 500 completion" in aggregate_text.stdout
         assert "usage check" not in aggregate_text.stdout and "usage check" not in aggregate_json.stdout
         assert usage_fixture.read_bytes() == usage_before
+        window_fixture = sessions / "window-session.json"
+        window_fixture.write_text(json.dumps({
+            "model": "gpt-4o-mini",
+            "saved_at": "2026-02-15 12:00:00",
+            "messages": [{"role": "user", "content": "window check"}],
+            "usage": {
+                "prompt_tokens": 40,
+                "completion_tokens": 20,
+                "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
+            },
+        }), encoding="utf-8")
+        window_report = subprocess.run(
+            [cli, "--usage-report", "--since", "2026-02-01", "--until", "2026-02-28", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        windowed = json.loads(window_report.stdout)
+        assert [row["id"] for row in windowed["sessions"]] == ["window-session"]
+        assert windowed["since"] == "2026-02-01" and windowed["until"] == "2026-02-28"
+        assert windowed["totals"]["total_tokens"] == 60
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,

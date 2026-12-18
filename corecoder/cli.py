@@ -78,6 +78,8 @@ def _parse_args():
     sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
+    p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
+    p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session or --usage-report")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions or --usage-report to this directory")
@@ -110,6 +112,10 @@ def _parse_args():
         p.error("--json requires --list-sessions, --inspect-session or --usage-report")
     if args.here and args.list_sessions is None and args.export_all_sessions is None and not args.usage_report:
         p.error("--here requires --list-sessions, --export-all-sessions or --usage-report")
+    if args.since is not None and not args.usage_report:
+        p.error("--since requires --usage-report")
+    if args.until is not None and not args.usage_report:
+        p.error("--until requires --usage-report")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -195,7 +201,7 @@ def _usage_report_payload(report: UsageReport) -> dict:
             "estimated_cost_usd": estimate_cost_for_usage(usage.models),
         })
         rows.append(row)
-    return {
+    payload = {
         "sessions": rows,
         "sessions_without_usage": report.sessions_without_usage,
         "totals": {
@@ -210,6 +216,11 @@ def _usage_report_payload(report: UsageReport) -> dict:
             },
         },
     }
+    if report.since is not None:
+        payload["since"] = report.since
+    if report.until is not None:
+        payload["until"] = report.until
+    return payload
 
 
 def _show_usage_report(report: UsageReport) -> None:
@@ -220,7 +231,10 @@ def _show_usage_report(report: UsageReport) -> None:
         return
     count = len(report.sessions)
     suffix = f" ({report.sessions_without_usage} without recorded usage)" if report.sessions_without_usage else ""
-    console.print(f"Usage report: {count} session{'s' if count != 1 else ''} with recorded usage{suffix}", markup=False)
+    window = ""
+    if report.since is not None or report.until is not None:
+        window = f" [{report.since or '...'} to {report.until or '...'}]"
+    console.print(f"Usage report{window}: {count} session{'s' if count != 1 else ''} with recorded usage{suffix}", markup=False)
     for saved in report.sessions:
         usage = saved.usage
         cost = estimate_cost_for_usage(usage.models)
@@ -354,7 +368,13 @@ def main():
         return
 
     if args.usage_report:
-        report = session_usage_report(cwd=Path.cwd() if args.here else None)
+        try:
+            report = session_usage_report(
+                cwd=Path.cwd() if args.here else None, since=args.since, until=args.until,
+            )
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(2) from None
         if args.json:
             print(json.dumps(_usage_report_payload(report)))
         else:

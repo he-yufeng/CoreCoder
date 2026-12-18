@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile, mkdtemp
 
@@ -588,14 +589,50 @@ class UsageReport:
     prompt_tokens: int
     completion_tokens: int
     models: dict[str, tuple[int, int]]
+    since: str | None = None
+    until: str | None = None
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
 
 
-def session_usage_report(*, cwd: Path | None = None) -> UsageReport:
-    """Collect saved sessions with recorded usage, newest first."""
+def _usage_window_date(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"{label} must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{label} must be a valid date: {value}") from exc
+    return value
+
+
+def _saved_date(saved_at: str) -> str | None:
+    text = saved_at[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def session_usage_report(
+    *, cwd: Path | None = None, since: str | None = None, until: str | None = None,
+) -> UsageReport:
+    """Collect saved sessions with recorded usage, newest first.
+
+    An optional inclusive ``since`` / ``until`` date window (YYYY-MM-DD)
+    filters sessions by their saved date. Sessions with unknown saved dates
+    are left out when a window is active.
+    """
+    since_value = _usage_window_date(since, "since")
+    until_value = _usage_window_date(until, "until")
+    if since_value is not None and until_value is not None and since_value > until_value:
+        raise ValueError("since must not be after until")
     sessions: list[SavedSession] = []
     without_usage = 0
     prompt_tokens = 0
@@ -606,6 +643,14 @@ def session_usage_report(*, cwd: Path | None = None) -> UsageReport:
             saved = read_session(metadata["id"])
         except (ValueError, OSError):
             continue
+        if since_value is not None or until_value is not None:
+            saved_date = _saved_date(saved.saved_at)
+            if saved_date is None:
+                continue
+            if since_value is not None and saved_date < since_value:
+                continue
+            if until_value is not None and saved_date > until_value:
+                continue
         if saved.usage is None:
             without_usage += 1
             continue
@@ -623,6 +668,8 @@ def session_usage_report(*, cwd: Path | None = None) -> UsageReport:
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         models=dict(sorted(models.items())),
+        since=since_value,
+        until=until_value,
     )
 
 
