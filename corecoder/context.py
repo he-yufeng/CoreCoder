@@ -76,18 +76,18 @@ class ContextManager:
     def compaction_thresholds(self) -> tuple[int, int, int]:
         return self._snip_at, self._summarize_at, self._collapse_at
 
-    def maybe_compress(self, messages: list[dict], llm: LLM | None = None) -> bool:
+    def maybe_compress(self, messages: list[dict], llm: LLM | None = None, *, force: bool = False) -> bool:
         """Apply compression layers as needed. Returns True if any compression happened."""
         current = estimate_tokens(messages)
         compressed = False
 
         # Layer 1: snip verbose tool outputs
-        if current > self._snip_at and self._snip_tool_outputs(messages):
+        if (force or current > self._snip_at) and self._snip_tool_outputs(messages):
             compressed = True
             current = estimate_tokens(messages)
 
         # Layer 2: LLM-powered summarization of old turns
-        if current > self._summarize_at and len(messages) > 10 and self._summarize_old(messages, llm, keep_recent=8):
+        if (current > self._summarize_at or (force and len(messages) > 10)) and len(messages) > 10 and self._summarize_old(messages, llm, keep_recent=8):
             compressed = True
             current = estimate_tokens(messages)
 

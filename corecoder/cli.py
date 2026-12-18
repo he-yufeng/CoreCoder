@@ -33,6 +33,7 @@ from .session import (
     fork_session,
     list_sessions,
     read_session,
+    reset_usage,
     save_session,
     session_usage_report,
     set_session_pinned,
@@ -647,7 +648,9 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
             continue
         if user_input == "/reset":
             agent.reset()
+            reset_usage(agent.llm)
             session_id = None
+            agent.session_id = None
             console.print("[yellow]Conversation reset.[/yellow]")
             continue
         if user_input == "/plan":
@@ -689,7 +692,7 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
         if user_input == "/compact":
             from .context import estimate_tokens
             before = estimate_tokens(agent.messages)
-            compressed = agent.context.maybe_compress(agent.messages, agent.llm)
+            compressed = agent.context.maybe_compress(agent.messages, agent.llm, force=True)
             after = estimate_tokens(agent.messages)
             if compressed:
                 console.print(f"[green]Compressed: {before} → {after} tokens ({len(agent.messages)} messages)[/green]")
@@ -697,7 +700,14 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 console.print(f"[dim]Nothing to compress ({before} tokens, {len(agent.messages)} messages)[/dim]")
             continue
         if user_input == "/save":
-            session_id = save_session(agent.messages, config.model, cwd=str(cwd), usage=usage_snapshot(agent.llm))
+            session_id = save_session(
+                agent.messages,
+                config.model,
+                session_id=session_id,
+                cwd=str(cwd),
+                usage=usage_snapshot(agent.llm),
+            )
+            agent.session_id = session_id
             console.print(f"[green]Session saved: {session_id}[/green]")
             console.print(f"Resume with: corecoder -r {session_id}")
             continue
