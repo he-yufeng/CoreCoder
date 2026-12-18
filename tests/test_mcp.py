@@ -58,7 +58,21 @@ for line in sys.stdin:
                   "serverInfo": {"name": "fake", "version": "0.1"}}
     elif method == "tools/list":
         sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {}}) + "\\n")
-        result = {"tools": TOOLS}
+        mode = os.environ.get("TOOLS_PAGES", "")
+        cursor = params.get("cursor")
+        if mode == "two":
+            if cursor is None:
+                result = {"tools": TOOLS[:2], "nextCursor": "page-2"}
+            else:
+                result = {"tools": TOOLS[2:]}
+        elif mode == "repeat":
+            result = {"tools": TOOLS[:1], "nextCursor": "same"}
+        elif mode == "invalid":
+            result = {"tools": TOOLS[:1], "nextCursor": 3}
+        elif mode == "endless":
+            result = {"tools": TOOLS[:1], "nextCursor": str(int(cursor or 0) + 1)}
+        else:
+            result = {"tools": TOOLS}
     elif method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
         if name == "crash":
@@ -118,6 +132,28 @@ def test_handshake_registers_each_remote_tool(mcp_config):
     echo = next(t for t in tools if t.name == "mcp__fake__echo")
     assert echo.description == "Echo text back"
     assert echo.schema()["function"]["parameters"]["properties"]["text"] == {"type": "string"}
+
+
+def _paged_config(mcp_config, mode):
+    data = json.loads(mcp_config.read_text(encoding="utf-8"))
+    data["mcpServers"]["fake"]["env"]["TOOLS_PAGES"] = mode
+    mcp_config.write_text(json.dumps(data), encoding="utf-8")
+    return mcp_config
+
+
+def test_tools_list_follows_next_cursor(mcp_config):
+    tools = load_mcp_tools(_paged_config(mcp_config, "two"))
+    assert [t.name for t in tools] == [
+        "mcp__fake__echo", "mcp__fake__crash", "mcp__fake__stall", "mcp__fake__fail"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "error"),
+    [("repeat", "nextCursor"), ("invalid", "nextCursor"), ("endless", "pages")],
+)
+def test_invalid_tools_list_pagination_skips_server(mcp_config, caplog, mode, error):
+    assert load_mcp_tools(_paged_config(mcp_config, mode)) == []
+    assert error in caplog.text
 
 
 def test_call_round_trip_returns_text_content(mcp_config):
