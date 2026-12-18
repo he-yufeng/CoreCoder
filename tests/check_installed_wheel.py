@@ -355,12 +355,12 @@ def main():
         index = json.loads((backup / "index.json").read_text(encoding="utf-8"))
         assert {row["id"] for row in index} == {
             "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session",
-            "usage-session", fork_id,
+            "usage-session", "window-session", fork_id,
         }
         assert all((backup / row["file"]).is_file() for row in index)
         assert "Visible answer" in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
-        assert "Exported 8 sessions" in exported_all.stdout and not exported_all.stderr
+        assert "Exported 9 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
