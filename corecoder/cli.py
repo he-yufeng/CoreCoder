@@ -28,6 +28,7 @@ from .session import (
     UsageReport,
     apply_usage,
     common_message_prefix,
+    delete_session,
     export_all_sessions,
     file_activity,
     fork_session,
@@ -76,6 +77,7 @@ def _parse_args():
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
     sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
     sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
+    sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
@@ -131,6 +133,7 @@ def _parse_args():
             ("--pin-session", args.pin_session is not None),
             ("--unpin-session", args.unpin_session is not None),
             ("--rename-session", args.rename_session is not None),
+            ("--delete-session", args.delete_session is not None),
             ("--usage-report", args.usage_report),
         ):
             if active:
@@ -357,6 +360,16 @@ def main():
             err_console.print("Could not update the session pin.", style="red")
             raise SystemExit(1) from None
         console.print(f"{'Pinned' if args.pin_session is not None else 'Unpinned'} session: {saved.session_id}", markup=False)
+        return
+
+    if args.delete_session is not None:
+        saved = _require_saved_session(args.delete_session)
+        try:
+            delete_session(saved)
+        except OSError:
+            err_console.print("Could not delete the session file.", style="red")
+            raise SystemExit(1) from None
+        console.print(f"Deleted session: {saved.session_id}", markup=False)
         return
 
     if args.list_sessions is not None:

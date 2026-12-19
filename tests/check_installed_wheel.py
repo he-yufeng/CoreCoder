@@ -362,6 +362,23 @@ def main():
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "Exported 9 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
+        deleted = subprocess.run(
+            [cli, "--delete-session", "window-session"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert deleted.stdout.strip() == "Deleted session: window-session" and not deleted.stderr
+        assert not (sessions / "window-session.json").exists()
+        assert (sessions / "wheel-session.json").exists()
+        after_delete = subprocess.run(
+            [cli, "--list-sessions", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert all(row["id"] != "window-session" for row in json.loads(after_delete.stdout))
+        missing_delete = subprocess.run(
+            [cli, "--delete-session", "window-session"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert missing_delete.returncode == 1 and "not found" in missing_delete.stderr.lower()
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -442,6 +459,7 @@ def main():
                       "invalidSessionExit": invalid.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
+                      "sessionDeleteExit": deleted.returncode, "sessionMissingDeleteExit": missing_delete.returncode,
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
