@@ -274,6 +274,11 @@ def fork_session(saved: SavedSession, before_turn: int) -> str:
     return _write_session(prefix, saved.model, _new_session_id(), create_only=True, cwd=saved.cwd)
 
 
+def delete_session(saved: SavedSession) -> None:
+    """Remove the archive for a validated session record."""
+    _session_path(saved.session_id).unlink()
+
+
 def common_message_prefix(left: list[dict], right: list[dict]) -> int:
     for index, (left_message, right_message) in enumerate(zip(left, right)):
         if json.dumps(left_message, sort_keys=True) != json.dumps(right_message, sort_keys=True):
