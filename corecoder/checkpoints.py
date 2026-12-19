@@ -115,6 +115,30 @@ def pending() -> int:
     return len(_stack)
 
 
+def pending_entries() -> list[dict]:
+    """Describe pending checkpoints newest first without changing the stack."""
+    _ensure_loaded()
+    entries = []
+    for index, checkpoint in enumerate(reversed(_stack), start=1):
+        p = Path(checkpoint.path)
+        try:
+            if not p.exists():
+                state = "missing"
+            elif checkpoint.after is not None and p.read_bytes() != checkpoint.after:
+                state = "modified"
+            else:
+                state = "ready"
+        except OSError:
+            state = "unreadable"
+        entries.append({
+            "index": index,
+            "path": checkpoint.path,
+            "action": "remove" if checkpoint.prior is None else "restore",
+            "state": state,
+        })
+    return entries
+
+
 def clear() -> None:
     global _loaded
     _stack.clear()

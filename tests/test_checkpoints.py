@@ -162,3 +162,23 @@ def test_legacy_checkpoint_still_restores(tmp_path):
     _simulate_restart()
     assert checkpoints.undo() == f"Restored {f}."
     assert f.read_text() == "v1\n"
+
+
+def test_pending_entries_report_newest_first_action_and_state(tmp_path):
+    existing = tmp_path / "existing.py"
+    existing.write_text("v1\n", encoding="utf-8")
+    EditFileTool().execute(str(existing), "v1", "v2")
+    created = tmp_path / "new.py"
+    WriteFileTool().execute(str(created), "print(1)\n")
+
+    assert checkpoints.pending_entries() == [
+        {"index": 1, "path": str(created), "action": "remove", "state": "ready"},
+        {"index": 2, "path": str(existing), "action": "restore", "state": "ready"},
+    ]
+
+    existing.write_text("manual edit\n", encoding="utf-8")
+    created.unlink()
+    entries = checkpoints.pending_entries()
+    assert entries[0]["state"] == "missing"
+    assert entries[1]["state"] == "modified"
+    assert checkpoints.pending() == 2

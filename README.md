@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.2k-line engine inside 4,964 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.2k-line engine inside 5,029 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,165 engine / 4,964 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,207 engine / 5,029 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,165 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 4,964 physical lines, 4,225 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,207 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 28 files: 5,029 physical lines, 4,288 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -105,9 +105,9 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       921 lines
+├── cli.py          REPL + slash commands + one-shot       962 lines
 ├── config.py       env-var config                          77 lines
-├── checkpoints.py  /undo snapshot and restore              125 lines
+├── checkpoints.py  /undo snapshot and restore              149 lines
 ├── demo.py         offline end-to-end demo                 101 lines
 └── tools/
     ├── bash.py       shell + dangerous-command gate + cd  203 lines
@@ -230,6 +230,8 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /context         current context estimate and compaction thresholds
 /diff            files changed this session
 /undo            revert the most recent file change
+/undo 3          revert the last three file changes
+/checkpoints     list pending undo checkpoints newest first
 /plan            toggle plan mode (read-only, then a plan to approve)
 /save  /sessions update or create the current save / list sessions
 /pin  /unpin     pin or unpin the saved session
@@ -293,7 +295,7 @@ Use the ID printed by the second command. The fork itself is offline and leaves 
 
 Can't remember which saved branch you want to resume? Run `corecoder --compare-sessions ORIGINAL_ID NEW_ID`. It prints how many stored messages the two histories share at the start, how many remain on each side, and where the messages first differ if neither history has ended. It does not print message text or tool results, change either archive, or call a provider. It compares what was actually saved, including any summary; a common prefix is not proof that one branch came from the other.
 
-Session IDs are sanitized to safe characters before they become filenames, every archive lands under `~/.corecoder/sessions`, and a malicious session name can't traverse out. Undo history persists the same way: checkpoints land in `~/.corecoder/checkpoints.json`, so `/undo` still reaches back after a restart. Each checkpoint also records the bytes the edit produced; if the file changed again by hand or through bash, `/undo` keeps the newer work and the checkpoint instead of overwriting it. The cost estimate behind `/tokens` reads a built-in price table, and `~/.corecoder/pricing.json` overrides any entry in it, so a new model or a moved price lands without waiting for a release.
+Session IDs are sanitized to safe characters before they become filenames, every archive lands under `~/.corecoder/sessions`, and a malicious session name can't traverse out. Undo history persists the same way: checkpoints land in `~/.corecoder/checkpoints.json`, so `/undo` still reaches back after a restart. Run `/checkpoints` to see pending undo entries newest first, whether each will restore prior contents or remove a created file, and whether the file was modified since the edit or is now missing. Use `/undo` for the top entry or `/undo N` for the last N; a conflict stops that batch and keeps the remaining checkpoints. Each checkpoint also records the bytes the edit produced; if the file changed again by hand or through bash, `/undo` keeps the newer work and the checkpoint instead of overwriting it. The cost estimate behind `/tokens` reads a built-in price table, and `~/.corecoder/pricing.json` overrides any entry in it, so a new model or a moved price lands without waiting for a release.
 
 ## Permissions
 
