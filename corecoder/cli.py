@@ -751,9 +751,49 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 for f in sorted(_changed_files):
                     console.print(f"  [cyan]{f}[/cyan]")
             continue
-        if user_input == "/undo":
+        if user_input == "/checkpoints":
+            from .checkpoints import pending_entries
+            entries = pending_entries()
+            if not entries:
+                console.print("[dim]No pending checkpoints.[/dim]")
+            else:
+                console.print(f"[bold]Pending checkpoints ({len(entries)}, newest first):[/bold]")
+                for entry in entries:
+                    action = "remove created file" if entry["action"] == "remove" else "restore previous contents"
+                    note = ""
+                    if entry["state"] == "modified":
+                        note = " [yellow]modified since the edit; /undo will skip it[/yellow]"
+                    elif entry["state"] == "missing":
+                        note = " [yellow]file missing[/yellow]"
+                    elif entry["state"] == "unreadable":
+                        note = " [yellow]cannot read current file[/yellow]"
+                    console.print(f"  {entry['index']}. [cyan]{entry['path']}[/cyan] ({action}){note}")
+                console.print("[dim]Use /undo or /undo N to revert the most recent checkpoint(s).[/dim]")
+            continue
+        undo_parts = user_input.split()
+        if undo_parts[:1] == ["/undo"]:
             from .checkpoints import pending, undo
-            console.print(undo())
+            if len(undo_parts) > 2:
+                console.print("[yellow]Usage: /undo [N][/yellow]")
+                continue
+            steps = 1
+            if len(undo_parts) == 2:
+                try:
+                    steps = int(undo_parts[1])
+                except ValueError:
+                    steps = 0
+                if not 1 <= steps <= 100:
+                    console.print("[yellow]Usage: /undo [N][/yellow]")
+                    continue
+            for _ in range(steps):
+                before = pending()
+                if not before:
+                    console.print("Nothing to undo.")
+                    break
+                message = undo()
+                console.print(message)
+                if pending() == before:
+                    break
             left = pending()
             if left:
                 console.print(f"[dim]{left} more checkpoint(s) on the stack.[/dim]")
@@ -898,7 +938,8 @@ def _show_help():
         "  /context       Show the current context estimate and compaction thresholds\n"
         "  /compact       Compress conversation context\n"
         "  /diff          Show files modified this session\n"
-        "  /undo          Revert the most recent file change\n"
+        "  /checkpoints   List pending undo checkpoints newest first\n"
+        "  /undo [N]      Revert the most recent file change, or the last N\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
         "  /pin           Pin the saved session; /unpin removes the pin\n"

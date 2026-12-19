@@ -174,6 +174,56 @@ def test_undo_restores_then_reports_empty(monkeypatch, tmp_path, capsys):
     assert f.read_text(encoding="utf-8") == "v1\n"
 
 
+def test_checkpoints_lists_pending_without_touching_the_model(monkeypatch, tmp_path, capsys):
+    agent = _agent()
+    f = tmp_path / "a.py"
+    f.write_bytes(b"SECRET_OLD_BODY\n")
+    checkpoints.record(f)
+    f.write_bytes(b"SECRET_NEW_BODY\n")
+    checkpoints.wrote(f, b"SECRET_NEW_BODY\n")
+    created = tmp_path / "new.py"
+    checkpoints.record(created)
+    created.write_bytes(b"CREATED_BODY\n")
+    checkpoints.wrote(created, b"CREATED_BODY\n")
+
+    repl_with(monkeypatch, agent, ["/checkpoints", "/checkpoints", "quit"])
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Pending checkpoints (2, newest first):" in out
+    assert "restore previous contents" in out and "remove created file" in out
+    assert "a.py" in out and "new.py" in out
+    assert "SECRET_OLD_BODY" not in out and "SECRET_NEW_BODY" not in out and "CREATED_BODY" not in out
+    assert agent.messages == []
+
+
+def test_undo_accepts_count_and_stops_at_conflict(monkeypatch, tmp_path, capsys):
+    agent = _agent()
+    first = tmp_path / "first.py"
+    latest = tmp_path / "latest.py"
+    first.write_bytes(b"v1\n")
+    checkpoints.record(first)
+    first.write_bytes(b"v2\n")
+    checkpoints.wrote(first, b"v2\n")
+    checkpoints.record(latest)
+    latest.write_bytes(b"agent\n")
+    checkpoints.wrote(latest, b"agent\n")
+    latest.write_bytes(b"manual\n")
+
+    repl_with(monkeypatch, agent, ["/undo 2", "quit"])
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "changed after the edit" in out
+    assert "2 more checkpoint(s) on the stack." in out
+    assert first.read_bytes() == b"v2\n"
+    assert latest.read_bytes() == b"manual\n"
+
+    latest.write_bytes(b"agent\n")
+    repl_with(monkeypatch, agent, ["/undo 2", "quit"])
+    assert first.read_bytes() == b"v1\n"
+    assert not latest.exists()
+    assert checkpoints.pending() == 0
+
+
 def test_unknown_slash_command_is_not_sent_to_the_model(monkeypatch, capsys):
     agent = _agent()
 
