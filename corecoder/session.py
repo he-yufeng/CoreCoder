@@ -4,6 +4,7 @@ Claude Code maintains session state via QueryEngine (1295 lines).
 CoreCoder distills this to: JSON dump of messages + model config.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -207,12 +208,16 @@ def _write_session(
     if usage is not None:
         data["usage"] = _serialize_usage(usage)
 
-    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+    _publish_session_bytes(path, payload, create_only=create_only)
+    return session_id
+
+
+def _publish_session_bytes(path: Path, payload: bytes, *, create_only: bool) -> None:
     staged = None
     try:
         with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent,
-            prefix=".session-", suffix=".tmp", delete=False,
+            mode="wb", dir=path.parent, prefix=".session-", suffix=".tmp", delete=False,
         ) as handle:
             staged = Path(handle.name)
             handle.write(payload)
@@ -220,16 +225,15 @@ def _write_session(
             os.fsync(handle.fileno())
         if create_only:
             os.link(staged, path)  # publish the complete file without replacing an existing name
-        else:
-            staged.replace(path)
-            staged = None
+            return
+        staged.replace(path)
+        staged = None
     finally:
         if staged is not None:
             try:
                 staged.unlink(missing_ok=True)
             except OSError:
                 logging.getLogger(__name__).warning("Could not remove temporary session file")
-    return session_id
 
 
 @dataclass(frozen=True)
@@ -471,6 +475,10 @@ def read_session(session_id: str) -> SavedSession:
     """Read a session without changing it; raise OSError or ValueError on failure."""
     path = _session_path(session_id)
     data = json.loads(path.read_text(encoding="utf-8"))
+    return _parse_session_data(path.stem, data)
+
+
+def _parse_session_data(session_id: str, data: object) -> SavedSession:
     if not isinstance(data, dict):
         raise SessionFormatError("Expected a session object")
 
@@ -499,7 +507,7 @@ def read_session(session_id: str) -> SavedSession:
     if usage is not None and not usage.models and usage.total_tokens:
         usage = SessionUsage(usage.prompt_tokens, usage.completion_tokens, {model: (usage.prompt_tokens, usage.completion_tokens)})
     return SavedSession(
-        path.stem, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
+        session_id, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
         cwd if isinstance(cwd, str) else None,
         pinned_at if isinstance(pinned_at, str) and pinned_at else None,
         title,
@@ -707,3 +715,111 @@ def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[d
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return records
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    """Counts from restoring a raw session backup."""
+
+    restored: int
+    skipped: int
+
+
+def backup_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
+    """Copy readable session archives byte-for-byte and an index into a new directory atomically."""
+    destination = destination.resolve()
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Backup destination already exists: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
+    try:
+        records = []
+        for metadata in list_sessions(cwd=cwd, limit=None):
+            session_id = metadata["id"]
+            raw = _session_path(session_id).read_bytes()
+            saved = _parse_session_data(session_id, json.loads(raw.decode("utf-8")))
+            filename = f"{saved.session_id}.json"
+            (staging / filename).write_bytes(raw)
+            records.append({
+                "id": saved.session_id,
+                "model": saved.model,
+                "saved_at": saved.saved_at,
+                "file": filename,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "bytes": len(raw),
+                "stored_messages": len(saved.messages),
+                "retained_turns": len(saved.retained_turn_starts()),
+            })
+        (staging / "index.json").write_text(
+            json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+        )
+        staging.replace(destination)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return records
+
+
+def restore_all_sessions(backup_dir: Path) -> RestoreReport:
+    """Validate a raw backup and copy missing archives into the sessions directory."""
+    backup = backup_dir.resolve()
+    if not backup.is_dir():
+        raise ValueError(f"Backup directory not found: {backup}")
+    index_path = backup / "index.json"
+    if index_path.is_symlink():
+        raise ValueError("Backup index must not be a symlink")
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    if not isinstance(index, list):
+        raise TypeError("Expected a list in backup index.json")
+
+    pending: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    for position, record in enumerate(index, 1):
+        if not isinstance(record, dict):
+            raise TypeError(f"Invalid backup index entry {position}")
+        session_id = record.get("id")
+        if (
+            not isinstance(session_id, str) or not session_id
+            or session_id != _normalize_session_id(session_id)
+        ):
+            raise ValueError(f"Invalid session id in backup index entry {position}")
+        if session_id in seen:
+            raise ValueError(f"Duplicate session id in backup index: {session_id}")
+        filename = record.get("file")
+        if filename != f"{session_id}.json":
+            raise ValueError(f"Invalid archive file name in backup index entry {position}")
+        digest = record.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ValueError(f"Invalid checksum in backup index entry {position}")
+        size = record.get("bytes")
+        if not _nonneg_int(size):
+            raise ValueError(f"Invalid size in backup index entry {position}")
+        archive = backup / filename
+        if archive.is_symlink() or not archive.is_file():
+            raise ValueError(f"Backup archive not found: {filename}")
+        raw = archive.read_bytes()
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest.lower():
+            raise ValueError(f"Backup archive does not match its index: {filename}")
+        try:
+            _parse_session_data(session_id, json.loads(raw.decode("utf-8")))
+        except ValueError as exc:
+            raise ValueError(f"Invalid session archive in backup: {filename}") from exc
+        pending.append((session_id, raw))
+        seen.add(session_id)
+
+    restored = 0
+    skipped = 0
+    for session_id, raw in pending:
+        raw_path = SESSIONS_DIR / f"{session_id}.json"
+        if raw_path.exists() or raw_path.is_symlink():
+            skipped += 1
+            continue
+        target = _session_path(session_id)
+        SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            _publish_session_bytes(target, raw, create_only=True)
+        except FileExistsError:
+            skipped += 1
+        else:
+            restored += 1
+    return RestoreReport(restored=restored, skipped=skipped)
