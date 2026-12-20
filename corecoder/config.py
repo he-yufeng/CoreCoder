@@ -6,22 +6,28 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def find_dotenv() -> Path | None:
+    """Locate the .env file the same way config loading does."""
+    env_path = Path(".env")
+    if env_path.exists():
+        return env_path
+    cur = Path.cwd()
+    home = Path.home()
+    while cur != home and cur != cur.parent:
+        candidate = cur / ".env"
+        if candidate.exists():
+            return candidate
+        cur = cur.parent
+    return None
+
+
 def _load_dotenv():
     """Load .env from cwd, walking up to home dir."""
     from dotenv import load_dotenv
 
-    # search cwd first, then parent dirs up to ~
-    env_path = Path(".env")
-    if not env_path.exists():
-        cur = Path.cwd()
-        home = Path.home()
-        while cur != home and cur != cur.parent:
-            candidate = cur / ".env"
-            if candidate.exists():
-                env_path = candidate
-                break
-            cur = cur.parent
-    load_dotenv(env_path, override=False)
+    env_path = find_dotenv()
+    if env_path is not None:
+        load_dotenv(env_path, override=False)
 
 
 def _optional_budget():

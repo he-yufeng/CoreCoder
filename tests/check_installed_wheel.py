@@ -468,6 +468,26 @@ def main():
             capture_output=True, text=True, check=True, timeout=20,
         )
         assert "Nothing to undo." in checkpoints_empty.stdout and not checkpoints_empty.stderr
+        doctor_json = subprocess.run(
+            [cli, "--doctor", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not doctor_json.stderr
+        doctor_report = json.loads(doctor_json.stdout)
+        assert doctor_report["ok"] is True
+        assert doctor_report["config"]["api_key"] is False
+        assert doctor_report["config"]["dotenv"] is None
+        assert doctor_report["hooks"]["status"] == "absent"
+        assert doctor_report["mcp"]["status"] == "absent"
+        assert doctor_report["sessions"]["status"] == "ok" and doctor_report["sessions"]["count"] > 0
+        assert doctor_report["checkpoints"]["pending"] == 0
+        doctor_text = subprocess.run(
+            [cli, "--doctor"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not doctor_text.stderr
+        assert "CoreCoder" in doctor_text.stdout
+        assert "API key: missing" in doctor_text.stdout and "Status: ok with 1 warning(s)" in doctor_text.stdout
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -553,6 +573,9 @@ def main():
                       "checkpointListTextExit": checkpoints_text.returncode,
                       "checkpointUndoExit": checkpoints_undone.returncode,
                       "checkpointEmptyUndoExit": checkpoints_empty.returncode,
+                      "doctorJsonExit": doctor_json.returncode,
+                      "doctorTextExit": doctor_text.returncode,
+                      "doctorStatus": doctor_report["ok"],
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
