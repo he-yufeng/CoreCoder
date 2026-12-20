@@ -27,6 +27,7 @@ from .session import (
     SessionUsage,
     UsageReport,
     apply_usage,
+    backup_all_sessions,
     common_message_prefix,
     delete_session,
     export_all_sessions,
@@ -35,6 +36,7 @@ from .session import (
     list_sessions,
     read_session,
     reset_usage,
+    restore_all_sessions,
     save_session,
     session_usage_report,
     set_session_pinned,
@@ -72,6 +74,8 @@ def _parse_args():
     sessions.add_argument("--inspect-session", metavar="ID", help="Check a saved session and show its metadata offline")
     sessions.add_argument("--export-session", metavar="ID", help="Export saved dialogue as Markdown offline")
     sessions.add_argument("--export-all-sessions", metavar="DIR", help="Export all retained dialogues and an index into a new directory")
+    sessions.add_argument("--backup-sessions", metavar="DIR", help="Back up every readable session archive raw with an index into a new directory")
+    sessions.add_argument("--restore-sessions", metavar="DIR", help="Restore missing session archives from a backup directory without overwriting existing saves")
     sessions.add_argument("--fork-session", metavar="ID", help="Create a session before a retained turn, offline")
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
@@ -84,7 +88,7 @@ def _parse_args():
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session or --usage-report")
-    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions or --usage-report to this directory")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions or --usage-report to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
@@ -112,8 +116,11 @@ def _parse_args():
         p.error("--pinned requires --list-sessions")
     if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report:
         p.error("--json requires --list-sessions, --inspect-session or --usage-report")
-    if args.here and args.list_sessions is None and args.export_all_sessions is None and not args.usage_report:
-        p.error("--here requires --list-sessions, --export-all-sessions or --usage-report")
+    if (
+        args.here and args.list_sessions is None and args.export_all_sessions is None
+        and args.backup_sessions is None and not args.usage_report
+    ):
+        p.error("--here requires --list-sessions, --export-all-sessions, --backup-sessions or --usage-report")
     if args.since is not None and not args.usage_report:
         p.error("--since requires --usage-report")
     if args.until is not None and not args.usage_report:
@@ -128,6 +135,8 @@ def _parse_args():
             ("--inspect-session", args.inspect_session is not None),
             ("--export-session", args.export_session is not None),
             ("--export-all-sessions", args.export_all_sessions is not None),
+            ("--backup-sessions", args.backup_sessions is not None),
+            ("--restore-sessions", args.restore_sessions is not None),
             ("--fork-session", args.fork_session is not None),
             ("--compare-sessions", args.compare_sessions is not None),
             ("--pin-session", args.pin_session is not None),
@@ -465,6 +474,29 @@ def main():
             err_console.print(f"Could not export sessions: {exc}", style="red", markup=False)
             raise SystemExit(1) from None
         console.print(f"Exported {len(records)} sessions to {destination.resolve()}", markup=False, soft_wrap=True)
+        return
+
+    if args.backup_sessions is not None:
+        destination = Path(args.backup_sessions)
+        try:
+            records = backup_all_sessions(destination, cwd=Path.cwd() if args.here else None)
+        except (OSError, TypeError, ValueError) as exc:
+            err_console.print(f"Could not back up sessions: {exc}", style="red", markup=False)
+            raise SystemExit(1) from None
+        console.print(f"Backed up {len(records)} sessions to {destination.resolve()}", markup=False, soft_wrap=True)
+        return
+
+    if args.restore_sessions is not None:
+        backup = Path(args.restore_sessions)
+        try:
+            report = restore_all_sessions(backup)
+        except (OSError, TypeError, ValueError) as exc:
+            err_console.print(f"Could not restore sessions: {exc}", style="red", markup=False)
+            raise SystemExit(1) from None
+        console.print(
+            f"Restored {report.restored} sessions ({report.skipped} existing skipped) from {backup.resolve()}",
+            markup=False, soft_wrap=True,
+        )
         return
 
     if args.export_session is not None:

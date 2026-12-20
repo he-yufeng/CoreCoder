@@ -362,6 +362,46 @@ def main():
         assert "private" not in (backup / "dialogue.md").read_text(encoding="utf-8")
         assert "Exported 9 sessions" in exported_all.stdout and not exported_all.stderr
         assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
+        raw_backup = Path(work) / "raw-backup"
+        backed_up = subprocess.run(
+            [cli, "--backup-sessions", str(raw_backup)], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        raw_index = json.loads((raw_backup / "index.json").read_text(encoding="utf-8"))
+        assert {row["id"] for row in raw_index} == {
+            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session",
+            "usage-session", "window-session", fork_id,
+        }
+        assert (raw_backup / "dialogue.json").read_bytes() == transcript.read_bytes()
+        assert (raw_backup / "wheel-session.json").read_bytes() == before
+        assert not (raw_backup / "corrupt-session.json").exists()
+        assert "Backed up 9 sessions" in backed_up.stdout and not backed_up.stderr
+        restore_home = Path(work) / "restore-home"
+        restore_home.mkdir()
+        restore_env = env | {"HOME": str(restore_home), "USERPROFILE": str(restore_home)}
+        restored = subprocess.run(
+            [cli, "--restore-sessions", str(raw_backup)], cwd=work, env=restore_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        restored_sessions = restore_home / ".corecoder" / "sessions"
+        assert "Restored 9 sessions (0 existing skipped)" in restored.stdout and not restored.stderr
+        assert (restored_sessions / "dialogue.json").read_bytes() == transcript.read_bytes()
+        assert (restored_sessions / "wheel-session.json").read_bytes() == before
+        assert not (restored_sessions / "corrupt-session.json").exists()
+        restored_list = subprocess.run(
+            [cli, "--list-sessions", "--json"], cwd=work, env=restore_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert {row["id"] for row in json.loads(restored_list.stdout)} == {
+            "wheel-session", "project-session", "dialogue", "pinned-session", "activity-session", "failure-session",
+            "usage-session", "window-session", fork_id,
+        }
+        restored_again = subprocess.run(
+            [cli, "--restore-sessions", str(raw_backup)], cwd=work, env=restore_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Restored 0 sessions (9 existing skipped)" in restored_again.stdout and not restored_again.stderr
+        assert original.read_bytes() == before and transcript.read_bytes() == original_transcript
         deleted = subprocess.run(
             [cli, "--delete-session", "window-session"], cwd=work, env=env,
             capture_output=True, text=True, check=True, timeout=20,
@@ -463,6 +503,8 @@ def main():
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
+                      "sessionBackupExit": backed_up.returncode, "sessionRestoreExit": restored.returncode,
+                      "sessionRestoreAgainExit": restored_again.returncode,
                       "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
 
