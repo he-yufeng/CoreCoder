@@ -1,5 +1,6 @@
 """Run after installing the built wheel, not an editable checkout."""
 
+import base64
 import hashlib
 import json
 import os
@@ -419,6 +420,54 @@ def main():
             capture_output=True, text=True, check=False, timeout=20,
         )
         assert missing_delete.returncode == 1 and "not found" in missing_delete.stderr.lower()
+        checkpoint_edited = Path(work) / "checkpoint-edited.txt"
+        checkpoint_created = Path(work) / "checkpoint-created.txt"
+        checkpoint_edited.write_bytes(b"after\n")
+        checkpoint_created.write_bytes(b"created\n")
+        checkpoint_store = Path(work) / ".corecoder" / "checkpoints.json"
+        checkpoint_store.write_text(json.dumps([
+            {
+                "path": str(checkpoint_edited),
+                "prior": base64.b64encode(b"before\n").decode("ascii"),
+                "after": base64.b64encode(b"after\n").decode("ascii"),
+            },
+            {
+                "path": str(checkpoint_created),
+                "prior": None,
+                "after": base64.b64encode(b"created\n").decode("ascii"),
+            },
+        ]), encoding="utf-8")
+        checkpoint_before = checkpoint_store.read_bytes()
+        checkpoints_json = subprocess.run(
+            [cli, "--list-checkpoints", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not checkpoints_json.stderr
+        assert json.loads(checkpoints_json.stdout) == [
+            {"index": 1, "path": str(checkpoint_created), "action": "remove", "state": "ready"},
+            {"index": 2, "path": str(checkpoint_edited), "action": "restore", "state": "ready"},
+        ]
+        assert "created\n" not in checkpoints_json.stdout and "after\n" not in checkpoints_json.stdout
+        assert checkpoint_store.read_bytes() == checkpoint_before
+        checkpoints_text = subprocess.run(
+            [cli, "--list-checkpoints"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Pending checkpoints (2, newest first):" in checkpoints_text.stdout and not checkpoints_text.stderr
+        checkpoints_undone = subprocess.run(
+            [cli, "--undo-checkpoints", "2"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Restored" in checkpoints_undone.stdout and "Removed" in checkpoints_undone.stdout
+        assert not checkpoints_undone.stderr
+        assert checkpoint_edited.read_bytes() == b"before\n"
+        assert not checkpoint_created.exists()
+        assert json.loads(checkpoint_store.read_text(encoding="utf-8")) == []
+        checkpoints_empty = subprocess.run(
+            [cli, "--undo-checkpoints", "1"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Nothing to undo." in checkpoints_empty.stdout and not checkpoints_empty.stderr
         version = subprocess.run([cli, "--version"], cwd=work, env=env, capture_output=True, text=True, check=True)
         assert version.stdout.strip() == f"corecoder {corecoder.__version__}"
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
@@ -500,6 +549,10 @@ def main():
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
                       "sessionDeleteExit": deleted.returncode, "sessionMissingDeleteExit": missing_delete.returncode,
+                      "checkpointListJsonExit": checkpoints_json.returncode,
+                      "checkpointListTextExit": checkpoints_text.returncode,
+                      "checkpointUndoExit": checkpoints_undone.returncode,
+                      "checkpointEmptyUndoExit": checkpoints_empty.returncode,
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),

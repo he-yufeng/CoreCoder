@@ -82,12 +82,14 @@ def _parse_args():
     sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
     sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
     sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
+    sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
+    sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session or --usage-report")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions or --usage-report to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
@@ -114,8 +116,12 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report:
-        p.error("--json requires --list-sessions, --inspect-session or --usage-report")
+    if args.json and args.undo_checkpoints is not None:
+        p.error("--json cannot be combined with --undo-checkpoints")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
+    if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
+        p.error("--undo-checkpoints must be between 1 and 100")
     if (
         args.here and args.list_sessions is None and args.export_all_sessions is None
         and args.backup_sessions is None and not args.usage_report
@@ -143,6 +149,8 @@ def _parse_args():
             ("--unpin-session", args.unpin_session is not None),
             ("--rename-session", args.rename_session is not None),
             ("--delete-session", args.delete_session is not None),
+            ("--list-checkpoints", args.list_checkpoints),
+            ("--undo-checkpoints", args.undo_checkpoints is not None),
             ("--usage-report", args.usage_report),
         ):
             if active:
@@ -341,8 +349,62 @@ def _project_instructions_or_exit() -> str:
         raise SystemExit(1) from None
 
 
+def _show_checkpoints(*, hint: str = "/undo or /undo N") -> None:
+    from .checkpoints import pending_entries
+
+    entries = pending_entries()
+    if not entries:
+        console.print("[dim]No pending checkpoints.[/dim]")
+        return
+    console.print(f"[bold]Pending checkpoints ({len(entries)}, newest first):[/bold]")
+    for entry in entries:
+        action = "remove created file" if entry["action"] == "remove" else "restore previous contents"
+        note = ""
+        if entry["state"] == "modified":
+            note = " [yellow]modified since the edit; undo will skip it[/yellow]"
+        elif entry["state"] == "missing":
+            note = " [yellow]file missing[/yellow]"
+        elif entry["state"] == "unreadable":
+            note = " [yellow]cannot read current file[/yellow]"
+        console.print(f"  {entry['index']}. [cyan]{entry['path']}[/cyan] ({action}){note}")
+    console.print(f"[dim]Use {hint} to revert the most recent checkpoint(s).[/dim]")
+
+
+def _undo_pending_checkpoints(steps: int) -> bool:
+    from .checkpoints import pending, undo
+
+    stopped = False
+    for _ in range(steps):
+        before = pending()
+        if not before:
+            console.print("Nothing to undo.")
+            break
+        message = undo()
+        console.print(message)
+        if pending() == before:
+            stopped = True
+            break
+    left = pending()
+    if left:
+        console.print(f"[dim]{left} more checkpoint(s) on the stack.[/dim]")
+    return stopped
+
+
 def main():
     args = _parse_args()
+
+    if args.list_checkpoints:
+        if args.json:
+            from .checkpoints import pending_entries
+            print(json.dumps(pending_entries()))
+        else:
+            _show_checkpoints(hint="corecoder --undo-checkpoints N")
+        return
+
+    if args.undo_checkpoints is not None:
+        if _undo_pending_checkpoints(args.undo_checkpoints):
+            raise SystemExit(1)
+        return
 
     if args.rename_session is not None:
         saved = _require_saved_session(args.rename_session)
@@ -797,27 +859,10 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                     console.print(f"  [cyan]{f}[/cyan]")
             continue
         if user_input == "/checkpoints":
-            from .checkpoints import pending_entries
-            entries = pending_entries()
-            if not entries:
-                console.print("[dim]No pending checkpoints.[/dim]")
-            else:
-                console.print(f"[bold]Pending checkpoints ({len(entries)}, newest first):[/bold]")
-                for entry in entries:
-                    action = "remove created file" if entry["action"] == "remove" else "restore previous contents"
-                    note = ""
-                    if entry["state"] == "modified":
-                        note = " [yellow]modified since the edit; /undo will skip it[/yellow]"
-                    elif entry["state"] == "missing":
-                        note = " [yellow]file missing[/yellow]"
-                    elif entry["state"] == "unreadable":
-                        note = " [yellow]cannot read current file[/yellow]"
-                    console.print(f"  {entry['index']}. [cyan]{entry['path']}[/cyan] ({action}){note}")
-                console.print("[dim]Use /undo or /undo N to revert the most recent checkpoint(s).[/dim]")
+            _show_checkpoints()
             continue
         undo_parts = user_input.split()
         if undo_parts[:1] == ["/undo"]:
-            from .checkpoints import pending, undo
             if len(undo_parts) > 2:
                 console.print("[yellow]Usage: /undo [N][/yellow]")
                 continue
@@ -830,18 +875,7 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 if not 1 <= steps <= 100:
                     console.print("[yellow]Usage: /undo [N][/yellow]")
                     continue
-            for _ in range(steps):
-                before = pending()
-                if not before:
-                    console.print("Nothing to undo.")
-                    break
-                message = undo()
-                console.print(message)
-                if pending() == before:
-                    break
-            left = pending()
-            if left:
-                console.print(f"[dim]{left} more checkpoint(s) on the stack.[/dim]")
+            _undo_pending_checkpoints(steps)
             continue
         if user_input in (
             "/sessions", "/sessions --here", "/sessions --pinned",
