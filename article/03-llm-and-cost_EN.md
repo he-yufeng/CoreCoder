@@ -185,7 +185,7 @@ Of course this is only an estimate; the price table goes stale, and cache discou
 
 ## Where config comes from
 
-Finally, a thread through `config.py` (77 lines). It reads config from environment variables with a sensible priority:
+Finally, a thread through `config.py` (83 lines). It reads config from environment variables with a sensible priority:
 
 ```python
 api_key = (

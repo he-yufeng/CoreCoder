@@ -84,6 +84,7 @@ def _parse_args():
     sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
     sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
+    sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
@@ -118,8 +119,8 @@ def _parse_args():
         p.error("--pinned requires --list-sessions")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints or --doctor")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
     if (
@@ -151,6 +152,7 @@ def _parse_args():
             ("--delete-session", args.delete_session is not None),
             ("--list-checkpoints", args.list_checkpoints),
             ("--undo-checkpoints", args.undo_checkpoints is not None),
+            ("--doctor", args.doctor),
             ("--usage-report", args.usage_report),
         ):
             if active:
@@ -392,6 +394,18 @@ def _undo_pending_checkpoints(steps: int) -> bool:
 
 def main():
     args = _parse_args()
+
+    if args.doctor:
+        from .doctor import build_report, render_report
+
+        report = build_report()
+        if args.json:
+            print(json.dumps(report))
+        else:
+            console.print(render_report(report), markup=False, soft_wrap=True)
+        if not report["ok"]:
+            raise SystemExit(1)
+        return
 
     if args.list_checkpoints:
         if args.json:
