@@ -934,6 +934,58 @@ def test_export_keeps_only_retained_visible_text(prefix, isolated_sessions, monk
     assert {p.name: p.read_bytes() for p in isolated_sessions.iterdir()} == before
 
 
+def test_export_json_returns_machine_readable_dialogue(isolated_sessions, monkeypatch, capsys):
+    history = [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "Visible answer.",
+         "tool_calls": [{"function": {"arguments": "private arguments"}}], "reasoning_content": "private reasoning"},
+        {"role": "tool", "content": "private tool response"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "private call"}]},
+        {"role": "user", "content": {"note": "private structured data"}},
+        {"role": "user", "content": "第二问"},
+    ]
+    session.save_session(history, "fixture-model", "fixture")
+    path = isolated_sessions / "fixture.json"
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-session", "fixture", "--format", "json"])
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert result.err == ""
+    payload = json.loads(result.out)
+    assert payload["session_id"] == "fixture"
+    assert payload["model"] == "fixture-model"
+    assert payload["saved_at"]
+    assert payload["messages"] == [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "Visible answer."},
+        {"role": "user", "content": "第二问"},
+    ]
+    assert "private" not in result.out
+    assert path.read_bytes() == before
+
+
+def test_export_json_empty_dialogue_has_empty_messages(isolated_sessions, monkeypatch, capsys):
+    session.save_session([{"role": "tool", "content": "hidden"}], "m", "empty")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--export-session", "empty", "--format", "json"])
+
+    cli.main()
+
+    result = capsys.readouterr()
+    assert result.err == ""
+    assert json.loads(result.out)["messages"] == []
+    assert "hidden" not in result.out
+
+
+def test_export_json_format_requires_export_session(isolated_sessions, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--list-sessions", "--format", "json"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    assert "--format requires --export-session" in capsys.readouterr().err
+
+
 def test_export_empty_dialogue_has_no_hidden_content(isolated_sessions, monkeypatch, capsys):
     session.save_session([{"role": "user", "content": "  "}, {"role": "tool", "content": "hidden"}], "m", "empty")
     monkeypatch.setattr(sys, "argv", ["corecoder", "--export-session", "empty"])
