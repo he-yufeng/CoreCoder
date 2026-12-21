@@ -44,6 +44,7 @@ from .session import (
     set_session_title,
     tool_activity,
     tool_failures,
+    usage_by_day,
     usage_snapshot,
 )
 from .tools import ALL_TOOLS
@@ -94,6 +95,7 @@ def _parse_args():
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
+    p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
@@ -141,6 +143,8 @@ def _parse_args():
         p.error("--since requires --usage-report")
     if args.until is not None and not args.usage_report:
         p.error("--until requires --usage-report")
+    if args.daily and not args.usage_report:
+        p.error("--daily requires --usage-report")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -216,7 +220,7 @@ def _show_usage(usage: SessionUsage | None) -> None:
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
-def _usage_report_payload(report: UsageReport) -> dict:
+def _usage_report_payload(report: UsageReport, *, daily: bool = False) -> dict:
     rows = []
     for saved in report.sessions:
         usage = saved.usage
@@ -251,10 +255,26 @@ def _usage_report_payload(report: UsageReport) -> dict:
         payload["since"] = report.since
     if report.until is not None:
         payload["until"] = report.until
+    if daily:
+        payload["days"] = [
+            {
+                "date": day.date,
+                "sessions": day.sessions,
+                "prompt_tokens": day.prompt_tokens,
+                "completion_tokens": day.completion_tokens,
+                "total_tokens": day.total_tokens,
+                "estimated_cost_usd": estimate_cost_for_usage(day.models),
+                "models": {
+                    model: {"prompt_tokens": prompt, "completion_tokens": completion}
+                    for model, (prompt, completion) in day.models.items()
+                },
+            }
+            for day in usage_by_day(report.sessions)
+        ]
     return payload
 
 
-def _show_usage_report(report: UsageReport) -> None:
+def _show_usage_report(report: UsageReport, *, daily: bool = False) -> None:
     if not report.sessions:
         console.print("No saved sessions have recorded usage.", markup=False)
         if report.sessions_without_usage:
@@ -290,6 +310,18 @@ def _show_usage_report(report: UsageReport) -> None:
         console.print("Estimated cost: unavailable (missing pricing for one or more models)", markup=False)
     for model, (prompt, completion) in report.models.items():
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
+    if daily:
+        console.print("Daily usage (unknown saved dates omitted):", markup=False)
+        for day in usage_by_day(report.sessions):
+            cost = estimate_cost_for_usage(day.models)
+            cost_text = f"~${cost:.4f}" if cost is not None else "cost unavailable"
+            console.print(
+                f"  {day.date}: {day.sessions} session{'s' if day.sessions != 1 else ''}, "
+                f"{day.prompt_tokens} prompt + {day.completion_tokens} completion = "
+                f"{day.total_tokens} total, {cost_text}",
+                markup=False,
+                soft_wrap=True,
+            )
 
 
 def _show_file_activity(activity: list):
@@ -483,9 +515,9 @@ def main():
             err_console.print(str(exc), style="red", markup=False)
             raise SystemExit(2) from None
         if args.json:
-            print(json.dumps(_usage_report_payload(report)))
+            print(json.dumps(_usage_report_payload(report, daily=args.daily)))
         else:
-            _show_usage_report(report)
+            _show_usage_report(report, daily=args.daily)
         return
 
     if args.inspect_session is not None:
