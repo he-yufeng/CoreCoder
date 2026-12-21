@@ -33,6 +33,7 @@ from .session import (
     export_all_sessions,
     file_activity,
     fork_session,
+    latest_session_id,
     list_sessions,
     read_session,
     reset_usage,
@@ -65,6 +66,10 @@ def _parse_args():
     p.add_argument("-r", "--resume", metavar="ID", help="Resume a saved session")
     sessions = p.add_mutually_exclusive_group()
     sessions.add_argument(
+        "-c", "--continue", dest="continue_session", action="store_true",
+        help="Resume the newest saved session; add --here to pick the newest in this directory",
+    )
+    sessions.add_argument(
         "--list-sessions",
         nargs="?",
         const="",
@@ -91,7 +96,7 @@ def _parse_args():
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
-    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions or --usage-report to this directory")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
@@ -125,9 +130,13 @@ def _parse_args():
         p.error("--undo-checkpoints must be between 1 and 100")
     if (
         args.here and args.list_sessions is None and args.export_all_sessions is None
-        and args.backup_sessions is None and not args.usage_report
+        and args.backup_sessions is None and not args.usage_report and not args.continue_session
     ):
-        p.error("--here requires --list-sessions, --export-all-sessions, --backup-sessions or --usage-report")
+        p.error("--here requires --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue")
+    if args.continue_session and args.resume is not None:
+        p.error("--continue cannot be combined with --resume")
+    if args.continue_session and args.demo:
+        p.error("--continue cannot be combined with --demo")
     if args.since is not None and not args.usage_report:
         p.error("--since requires --usage-report")
     if args.until is not None and not args.usage_report:
@@ -613,7 +622,14 @@ def main():
         _project_instructions_or_exit()
         raise SystemExit(run_demo())
 
-    saved = _require_saved_session(args.resume) if args.resume is not None else None
+    session_id = args.resume
+    if args.continue_session:
+        session_id = latest_session_id(cwd=Path.cwd() if args.here else None)
+        if session_id is None:
+            where = " in this directory" if args.here else ""
+            err_console.print(f"No saved sessions found{where}.", style="red", markup=False)
+            raise SystemExit(1)
+    saved = _require_saved_session(session_id) if session_id is not None else None
     config = Config.from_env()
 
     # CLI args override the saved model and environment defaults.

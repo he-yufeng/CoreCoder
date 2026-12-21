@@ -493,6 +493,14 @@ def main():
         invalid = subprocess.run([cli, "--resume", "corrupt-session"], cwd=work, env=env,
                                  capture_output=True, text=True, check=False)
         assert invalid.returncode == 1 and "invalid session file" in invalid.stderr.lower(), invalid
+        continue_home = Path(work) / "continue-home"
+        continue_home.mkdir()
+        no_session = subprocess.run(
+            [cli, "--continue"], cwd=work, env=env | {"HOME": str(continue_home), "USERPROFILE": str(continue_home)},
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert no_session.returncode == 1 and not no_session.stdout
+        assert "No saved sessions found." in no_session.stderr
         paged_server = Path(work) / "paged_mcp.py"
         paged_server.write_text(
             "import json, sys\n"
@@ -535,6 +543,7 @@ def main():
                     "--import-mode=importlib",
                     str(checkout / "tests/test_mcp_resources.py"),
                     str(checkout / "tests/test_session_lifecycle.py"),
+                    str(checkout / "tests/test_session_continue_cli.py"),
                     str(checkout / "tests/test_budget.py"),
                     str(checkout / "tests/test_multi_agent.py"),
                     str(checkout / "tests/test_instructions.py"),
@@ -566,6 +575,7 @@ def main():
                       "sessionPinExit": pin.returncode, "sessionPinnedCatalogExit": pinned_catalog.returncode,
                       "sessionUnpinExit": unpin.returncode, "sessionEmptyPinsExit": empty_pins.returncode,
                       "invalidSessionExit": invalid.returncode,
+                      "sessionContinueEmptyExit": no_session.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
                       "sessionDeleteExit": deleted.returncode, "sessionMissingDeleteExit": missing_delete.returncode,

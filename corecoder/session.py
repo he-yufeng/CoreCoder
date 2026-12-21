@@ -593,6 +593,21 @@ def list_sessions(
     return records[:limit] if limit is not None and limit > 0 else records
 
 
+def latest_session_id(*, cwd: Path | None = None) -> str | None:
+    """Return the newest readable session ID, optionally limited to one directory."""
+    for f in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
+        if f.stem != _normalize_session_id(f.stem):
+            continue
+        try:
+            saved = read_session(f.stem)
+        except (ValueError, OSError):
+            continue
+        if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
+            continue
+        return saved.session_id
+    return None
+
+
 @dataclass(frozen=True)
 class UsageReport:
     """Recorded token usage summed across saved sessions."""
