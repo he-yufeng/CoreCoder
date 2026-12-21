@@ -271,6 +271,20 @@ def main():
         assert [row["id"] for row in windowed["sessions"]] == ["window-session"]
         assert windowed["since"] == "2026-02-01" and windowed["until"] == "2026-02-28"
         assert windowed["totals"]["total_tokens"] == 60
+        daily_report = subprocess.run(
+            [cli, "--usage-report", "--daily", "--since", "2026-02-01", "--until", "2026-02-28", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not daily_report.stderr
+        daily = json.loads(daily_report.stdout)
+        assert daily["days"] == [{
+            "date": "2026-02-15", "sessions": 1, "prompt_tokens": 40,
+            "completion_tokens": 20, "total_tokens": 60,
+            "estimated_cost_usd": daily["days"][0]["estimated_cost_usd"],
+            "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
+        }]
+        assert abs(daily["days"][0]["estimated_cost_usd"] - 0.000018) < 1e-12
+        assert "window check" not in daily_report.stdout
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,

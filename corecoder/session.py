@@ -609,6 +609,21 @@ def latest_session_id(*, cwd: Path | None = None) -> str | None:
 
 
 @dataclass(frozen=True)
+class UsageDay:
+    """Recorded token usage for one calendar date."""
+
+    date: str
+    sessions: int
+    prompt_tokens: int
+    completion_tokens: int
+    models: dict[str, tuple[int, int]]
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
 class UsageReport:
     """Recorded token usage summed across saved sessions."""
 
@@ -646,6 +661,36 @@ def _saved_date(saved_at: str) -> str | None:
     except ValueError:
         return None
     return text
+
+
+def usage_by_day(sessions: list[SavedSession]) -> list[UsageDay]:
+    """Group saved usage by valid saved date, newest date first."""
+    days: dict[str, dict] = {}
+    for saved in sessions:
+        if saved.usage is None:
+            continue
+        saved_date = _saved_date(saved.saved_at)
+        if saved_date is None:
+            continue
+        bucket = days.setdefault(saved_date, {
+            "sessions": 0, "prompt_tokens": 0, "completion_tokens": 0, "models": {},
+        })
+        bucket["sessions"] += 1
+        bucket["prompt_tokens"] += saved.usage.prompt_tokens
+        bucket["completion_tokens"] += saved.usage.completion_tokens
+        for model, (prompt, completion) in saved.usage.models.items():
+            old_prompt, old_completion = bucket["models"].get(model, (0, 0))
+            bucket["models"][model] = (old_prompt + prompt, old_completion + completion)
+    return [
+        UsageDay(
+            date=saved_date,
+            sessions=bucket["sessions"],
+            prompt_tokens=bucket["prompt_tokens"],
+            completion_tokens=bucket["completion_tokens"],
+            models=dict(sorted(bucket["models"].items())),
+        )
+        for saved_date, bucket in sorted(days.items(), reverse=True)
+    ]
 
 
 def session_usage_report(
