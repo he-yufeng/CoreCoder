@@ -19,6 +19,23 @@ Put this in `~/.corecoder/mcp.json`, replacing the endpoint and token with your 
 
 `headers` is optional for servers that do not require authentication. Values are literal strings: `${TOKEN}` is not expanded. Keep this local config out of version control. Use HTTPS outside a trusted local network; URL credentials, fragments and redirects are not supported. Connections are direct, without proxy discovery or an OAuth login flow.
 
+For a keyless public Streamable HTTP endpoint (no bearer token, 12 read-only educational health reference tools covering medical guides, 60 calculators, and 52 quiz methodologies from [healthvietnam/healthvietnam.com](https://github.com/healthvietnam/healthvietnam.com)), include a descriptive `User-Agent` header because some Cloudflare-fronted endpoints block generic Python HTTP client user agents:
+
+```json
+{
+  "mcpServers": {
+    "health-vietnam": {
+      "url": "https://healthvietnam.com/mcp",
+      "headers": {
+        "User-Agent": "CoreCoder-MCP/1.0"
+      }
+    }
+  }
+}
+```
+
+Use synthetic or non-identifying inputs when calling any hosted remote MCP server, as requests are sent to that external endpoint. Its outputs are educational reference only, not medical advice.
+
 Start CoreCoder normally. It initializes the connection and registers the server's tools as `mcp__remote__<tool>`. Those tools go through the ordinary consent gate, plan mode and hooks. A URL config can coexist with local `command` entries in the same `mcpServers` object.
 
 In the REPL:
