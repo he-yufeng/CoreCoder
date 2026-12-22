@@ -45,6 +45,7 @@ from .session import (
     tool_activity,
     tool_failures,
     usage_by_day,
+    usage_by_project,
     usage_snapshot,
 )
 from .tools import ALL_TOOLS
@@ -96,6 +97,7 @@ def _parse_args():
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
+    p.add_argument("--by-project", action="store_true", help="With --usage-report, also group recorded usage by session working directory")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
@@ -146,6 +148,8 @@ def _parse_args():
         p.error("--until requires --usage-report")
     if args.daily and not args.usage_report:
         p.error("--daily requires --usage-report")
+    if args.by_project and not args.usage_report:
+        p.error("--by-project requires --usage-report")
     if args.format != "markdown" and args.export_session is None:
         p.error("--format requires --export-session")
     if (args.fork_session is None) != (args.before_turn is None):
@@ -223,7 +227,7 @@ def _show_usage(usage: SessionUsage | None) -> None:
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
-def _usage_report_payload(report: UsageReport, *, daily: bool = False) -> dict:
+def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_project: bool = False) -> dict:
     rows = []
     for saved in report.sessions:
         usage = saved.usage
@@ -274,10 +278,26 @@ def _usage_report_payload(report: UsageReport, *, daily: bool = False) -> dict:
             }
             for day in usage_by_day(report.sessions)
         ]
+    if by_project:
+        payload["projects"] = [
+            {
+                "path": project.path,
+                "sessions": project.sessions,
+                "prompt_tokens": project.prompt_tokens,
+                "completion_tokens": project.completion_tokens,
+                "total_tokens": project.total_tokens,
+                "estimated_cost_usd": estimate_cost_for_usage(project.models),
+                "models": {
+                    model: {"prompt_tokens": prompt, "completion_tokens": completion}
+                    for model, (prompt, completion) in project.models.items()
+                },
+            }
+            for project in usage_by_project(report.sessions)
+        ]
     return payload
 
 
-def _show_usage_report(report: UsageReport, *, daily: bool = False) -> None:
+def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: bool = False) -> None:
     if not report.sessions:
         console.print("No saved sessions have recorded usage.", markup=False)
         if report.sessions_without_usage:
@@ -322,6 +342,18 @@ def _show_usage_report(report: UsageReport, *, daily: bool = False) -> None:
                 f"  {day.date}: {day.sessions} session{'s' if day.sessions != 1 else ''}, "
                 f"{day.prompt_tokens} prompt + {day.completion_tokens} completion = "
                 f"{day.total_tokens} total, {cost_text}",
+                markup=False,
+                soft_wrap=True,
+            )
+    if by_project:
+        console.print("Project usage (unknown working directories omitted):", markup=False)
+        for project in usage_by_project(report.sessions):
+            cost = estimate_cost_for_usage(project.models)
+            cost_text = f"~${cost:.4f}" if cost is not None else "cost unavailable"
+            console.print(
+                f"  {project.path}: {project.sessions} session{'s' if project.sessions != 1 else ''}, "
+                f"{project.prompt_tokens} prompt + {project.completion_tokens} completion = "
+                f"{project.total_tokens} total, {cost_text}",
                 markup=False,
                 soft_wrap=True,
             )
@@ -518,9 +550,9 @@ def main():
             err_console.print(str(exc), style="red", markup=False)
             raise SystemExit(2) from None
         if args.json:
-            print(json.dumps(_usage_report_payload(report, daily=args.daily)))
+            print(json.dumps(_usage_report_payload(report, daily=args.daily, by_project=args.by_project)))
         else:
-            _show_usage_report(report, daily=args.daily)
+            _show_usage_report(report, daily=args.daily, by_project=args.by_project)
         return
 
     if args.inspect_session is not None:
