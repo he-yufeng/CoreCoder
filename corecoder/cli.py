@@ -22,6 +22,14 @@ from .instructions import ProjectInstructionsError, load_project_instructions
 from .llm import LLM, LiteLLM, estimate_cost_for_usage
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
+from .pricing import (
+    PricingFileError,
+    normalize_model,
+    parse_rate,
+    pricing_payload,
+    remove_override,
+    set_override,
+)
 from .session import (
     SavedSession,
     SessionUsage,
@@ -93,6 +101,9 @@ def _parse_args():
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
     sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
+    sessions.add_argument("--pricing", action="store_true", help="List effective per-model prices in USD per million tokens offline")
+    p.add_argument("--set-price", nargs=3, metavar=("MODEL", "INPUT", "OUTPUT"), help="Store a per-model price override in pricing.json offline")
+    p.add_argument("--remove-price", metavar="MODEL", help="Remove a stored per-model price override offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
@@ -129,8 +140,27 @@ def _parse_args():
         p.error("--pinned requires --list-sessions")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints or --doctor")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
+    if args.pricing and (args.set_price is not None or args.remove_price is not None):
+        p.error("--pricing cannot be combined with --set-price or --remove-price")
+    if args.set_price is not None and args.remove_price is not None:
+        p.error("--set-price cannot be combined with --remove-price")
+    if args.set_price is not None:
+        model, input_text, output_text = args.set_price
+        try:
+            args.set_price = (
+                normalize_model(model),
+                parse_rate(input_text, label="INPUT"),
+                parse_rate(output_text, label="OUTPUT"),
+            )
+        except ValueError as exc:
+            p.error(f"--set-price: {exc}")
+    if args.remove_price is not None:
+        try:
+            args.remove_price = normalize_model(args.remove_price)
+        except ValueError as exc:
+            p.error(f"--remove-price: {exc}")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
     if (
@@ -174,6 +204,9 @@ def _parse_args():
             ("--undo-checkpoints", args.undo_checkpoints is not None),
             ("--doctor", args.doctor),
             ("--usage-report", args.usage_report),
+            ("--pricing", args.pricing),
+            ("--set-price", args.set_price is not None),
+            ("--remove-price", args.remove_price is not None),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
@@ -193,6 +226,15 @@ def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: 
     for s in sessions:
         title = f"{s['title']} | " if s.get("title") else ""
         console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {title}{s['preview']}", markup=False)
+
+
+def _show_pricing(rows: list[dict]) -> None:
+    for row in rows:
+        suffix = " (override)" if row["source"] == "override" else ""
+        console.print(
+            f"  {row['model']}: input ${row['input']:g} output ${row['output']:g}{suffix}",
+            markup=False,
+        )
 
 
 def _usage_payload(usage: SessionUsage | None) -> dict | None:
@@ -470,6 +512,49 @@ def _undo_pending_checkpoints(steps: int) -> bool:
 
 def main():
     args = _parse_args()
+
+    if args.pricing:
+        try:
+            payload = pricing_payload()
+        except PricingFileError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        if args.json:
+            print(json.dumps(payload))
+        else:
+            _show_pricing(payload["models"])
+        return
+
+    if args.set_price is not None:
+        model, input_rate, output_rate = args.set_price
+        try:
+            set_override(model, input_rate, output_rate)
+        except PricingFileError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        except OSError:
+            err_console.print("Could not update the pricing file.", style="red")
+            raise SystemExit(1) from None
+        console.print(
+            f"Saved pricing override for {model}: input ${input_rate:g}, output ${output_rate:g}",
+            markup=False,
+        )
+        return
+
+    if args.remove_price is not None:
+        try:
+            remove_override(args.remove_price)
+        except PricingFileError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        except KeyError:
+            err_console.print(f"No pricing override is stored for {args.remove_price}.", style="red", markup=False)
+            raise SystemExit(1) from None
+        except OSError:
+            err_console.print("Could not update the pricing file.", style="red")
+            raise SystemExit(1) from None
+        console.print(f"Removed pricing override for {args.remove_price}", markup=False)
+        return
 
     if args.doctor:
         from .doctor import build_report, render_report

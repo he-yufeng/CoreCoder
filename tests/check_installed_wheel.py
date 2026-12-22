@@ -310,6 +310,31 @@ def main():
             "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
         }]
         assert "project check" not in by_project.stdout
+        pricing_file = Path(work) / ".corecoder" / "pricing.json"
+        assert not pricing_file.exists()
+        set_price = subprocess.run(
+            [cli, "--set-price", "wheel-custom", "0.5", "2"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Saved pricing override for wheel-custom: input $0.5, output $2" in set_price.stdout
+        pricing_report = subprocess.run(
+            [cli, "--pricing", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not pricing_report.stderr
+        pricing_payload = json.loads(pricing_report.stdout)
+        assert pricing_payload["path"] == str(pricing_file)
+        pricing_rows = {row["model"]: row for row in pricing_payload["models"]}
+        assert pricing_rows["wheel-custom"] == {
+            "model": "wheel-custom", "input": 0.5, "output": 2.0, "source": "override",
+        }
+        assert pricing_rows["gpt-4o-mini"]["source"] == "builtin"
+        remove_price = subprocess.run(
+            [cli, "--remove-price", "wheel-custom"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Removed pricing override for wheel-custom" in remove_price.stdout
+        assert json.loads(pricing_file.read_text(encoding="utf-8")) == {}
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
@@ -640,6 +665,8 @@ def main():
                       "doctorStatus": doctor_report["ok"],
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
+                      "pricingSetExit": set_price.returncode, "pricingJsonExit": pricing_report.returncode,
+                      "pricingRemoveExit": remove_price.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
                       "sessionBackupExit": backed_up.returncode, "sessionRestoreExit": restored.returncode,
                       "sessionRestoreAgainExit": restored_again.returncode,
