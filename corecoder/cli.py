@@ -53,6 +53,7 @@ from .session import (
     tool_activity,
     tool_failures,
     usage_by_day,
+    usage_by_model,
     usage_by_project,
     usage_snapshot,
 )
@@ -102,16 +103,17 @@ def _parse_args():
     sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     sessions.add_argument("--pricing", action="store_true", help="List effective per-model prices in USD per million tokens offline")
-    p.add_argument("--set-price", nargs=3, metavar=("MODEL", "INPUT", "OUTPUT"), help="Store a per-model price override in pricing.json offline")
-    p.add_argument("--remove-price", metavar="MODEL", help="Remove a stored per-model price override offline")
+    sessions.add_argument("--set-price", nargs=3, metavar=("MODEL", "INPUT", "OUTPUT"), help="Store a per-model price override in pricing.json offline")
+    sessions.add_argument("--remove-price", metavar="MODEL", help="Remove a stored per-model price override offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
     p.add_argument("--by-project", action="store_true", help="With --usage-report, also group recorded usage by session working directory")
+    p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
@@ -142,10 +144,6 @@ def _parse_args():
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
         p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
-    if args.pricing and (args.set_price is not None or args.remove_price is not None):
-        p.error("--pricing cannot be combined with --set-price or --remove-price")
-    if args.set_price is not None and args.remove_price is not None:
-        p.error("--set-price cannot be combined with --remove-price")
     if args.set_price is not None:
         model, input_text, output_text = args.set_price
         try:
@@ -180,6 +178,8 @@ def _parse_args():
         p.error("--daily requires --usage-report")
     if args.by_project and not args.usage_report:
         p.error("--by-project requires --usage-report")
+    if args.by_model and not args.usage_report:
+        p.error("--by-model requires --usage-report")
     if args.format != "markdown" and args.export_session is None:
         p.error("--format requires --export-session")
     if (args.fork_session is None) != (args.before_turn is None):
@@ -269,7 +269,7 @@ def _show_usage(usage: SessionUsage | None) -> None:
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
-def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_project: bool = False) -> dict:
+def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False) -> dict:
     rows = []
     for saved in report.sessions:
         usage = saved.usage
@@ -336,10 +336,24 @@ def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_projec
             }
             for project in usage_by_project(report.sessions)
         ]
+    if by_model:
+        payload["models"] = [
+            {
+                "model": model.model,
+                "sessions": model.sessions,
+                "prompt_tokens": model.prompt_tokens,
+                "completion_tokens": model.completion_tokens,
+                "total_tokens": model.total_tokens,
+                "estimated_cost_usd": estimate_cost_for_usage(
+                    {model.model: (model.prompt_tokens, model.completion_tokens)}
+                ),
+            }
+            for model in usage_by_model(report.sessions)
+        ]
     return payload
 
 
-def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: bool = False) -> None:
+def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False) -> None:
     if not report.sessions:
         console.print("No saved sessions have recorded usage.", markup=False)
         if report.sessions_without_usage:
@@ -396,6 +410,20 @@ def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: 
                 f"  {project.path}: {project.sessions} session{'s' if project.sessions != 1 else ''}, "
                 f"{project.prompt_tokens} prompt + {project.completion_tokens} completion = "
                 f"{project.total_tokens} total, {cost_text}",
+                markup=False,
+                soft_wrap=True,
+            )
+    if by_model:
+        console.print("Model usage:", markup=False)
+        for model in usage_by_model(report.sessions):
+            cost = estimate_cost_for_usage(
+                {model.model: (model.prompt_tokens, model.completion_tokens)}
+            )
+            cost_text = f"~${cost:.4f}" if cost is not None else "cost unavailable"
+            console.print(
+                f"  {model.model}: {model.sessions} session{'s' if model.sessions != 1 else ''}, "
+                f"{model.prompt_tokens} prompt + {model.completion_tokens} completion = "
+                f"{model.total_tokens} total, {cost_text}",
                 markup=False,
                 soft_wrap=True,
             )
@@ -635,9 +663,9 @@ def main():
             err_console.print(str(exc), style="red", markup=False)
             raise SystemExit(2) from None
         if args.json:
-            print(json.dumps(_usage_report_payload(report, daily=args.daily, by_project=args.by_project)))
+            print(json.dumps(_usage_report_payload(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model)))
         else:
-            _show_usage_report(report, daily=args.daily, by_project=args.by_project)
+            _show_usage_report(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model)
         return
 
     if args.inspect_session is not None:

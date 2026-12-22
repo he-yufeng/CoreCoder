@@ -99,13 +99,15 @@ PRICING_FILE = Path.home() / ".corecoder" / "pricing.json"
 def _load_pricing() -> dict:
     """Built-in prices overlaid with the user's pricing.json, so a new model
     or a price change lands without waiting for a release. A missing or
-    broken file just means the built-ins."""
+    malformed file just means the built-ins."""
     pricing = dict(_PRICING)
+    from .pricing import PricingFileError, load_overrides
+
     try:
-        overrides = json.loads(PRICING_FILE.read_text(encoding="utf-8"))
-        pricing.update({m: (float(r[0]), float(r[1])) for m, r in overrides.items()})
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        pass
+        overrides = load_overrides()
+    except PricingFileError:
+        return pricing
+    pricing.update(overrides)
     return pricing
 
 
