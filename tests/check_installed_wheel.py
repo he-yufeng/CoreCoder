@@ -285,6 +285,31 @@ def main():
         }]
         assert abs(daily["days"][0]["estimated_cost_usd"] - 0.000018) < 1e-12
         assert "window check" not in daily_report.stdout
+        project_fixture = sessions / "project-session.json"
+        project_fixture.write_text(json.dumps({
+            "model": "gpt-4o-mini",
+            "saved_at": "2026-02-16 09:00:00",
+            "cwd": str(work),
+            "messages": [{"role": "user", "content": "project check"}],
+            "usage": {
+                "prompt_tokens": 40,
+                "completion_tokens": 20,
+                "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
+            },
+        }), encoding="utf-8")
+        by_project = subprocess.run(
+            [cli, "--usage-report", "--by-project", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not by_project.stderr
+        project_rows = json.loads(by_project.stdout)["projects"]
+        assert project_rows == [{
+            "path": str(work), "sessions": 1, "prompt_tokens": 40,
+            "completion_tokens": 20, "total_tokens": 60,
+            "estimated_cost_usd": project_rows[0]["estimated_cost_usd"],
+            "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
+        }]
+        assert "project check" not in by_project.stdout
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,
