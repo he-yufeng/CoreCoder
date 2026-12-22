@@ -96,6 +96,7 @@ def _parse_args():
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
+    p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report or --list-checkpoints")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
@@ -145,6 +146,8 @@ def _parse_args():
         p.error("--until requires --usage-report")
     if args.daily and not args.usage_report:
         p.error("--daily requires --usage-report")
+    if args.format != "markdown" and args.export_session is None:
+        p.error("--format requires --export-session")
     if (args.fork_session is None) != (args.before_turn is None):
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
@@ -618,7 +621,10 @@ def main():
 
     if args.export_session is not None:
         saved = _require_saved_session(args.export_session)
-        sys.stdout.buffer.write(saved.to_markdown().encode("utf-8"))
+        if args.format == "json":
+            sys.stdout.write(json.dumps(saved.to_export_dict(), ensure_ascii=False) + "\n")
+        else:
+            sys.stdout.buffer.write(saved.to_markdown().encode("utf-8"))
         return
 
     if args.fork_session is not None:

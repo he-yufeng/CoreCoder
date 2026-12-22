@@ -269,6 +269,20 @@ class SavedSession:
             sections.append("No retained dialogue.")
         return "\n\n".join(sections) + "\n"
 
+    def to_export_dict(self) -> dict:
+        """Machine-readable retained dialogue without structured tool data."""
+        data = {
+            "session_id": self.session_id,
+            "model": self.model,
+            "saved_at": self.saved_at,
+            "messages": [{"role": role, "content": content} for role, content in self.retained_dialogue()],
+        }
+        if self.cwd is not None:
+            data["cwd"] = self.cwd
+        if self.title is not None:
+            data["title"] = self.title
+        return data
+
 
 def fork_session(saved: SavedSession, before_turn: int) -> str:
     starts = saved.retained_turn_starts()

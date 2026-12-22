@@ -344,6 +344,18 @@ def main():
         expected_transcript = "# Session dialogue\n\n## User\n\n请继续\n\n## Assistant\n\nVisible answer\n"
         assert exported.stdout == expected_transcript.encode("utf-8")
         assert not exported.stderr and transcript.read_bytes() == original_transcript
+        exported_json = subprocess.run(
+            [cli, "--export-session", transcript.stem, "--format", "json"],
+            cwd=work, env=env, capture_output=True, encoding="utf-8", check=True, timeout=20,
+        )
+        exported_payload = json.loads(exported_json.stdout)
+        assert exported_payload["session_id"] == "dialogue"
+        assert exported_payload["model"] == "fixture-model"
+        assert exported_payload["messages"] == [
+            {"role": "user", "content": "请继续"},
+            {"role": "assistant", "content": "Visible answer"},
+        ]
+        assert not exported_json.stderr and transcript.read_bytes() == original_transcript
         content_search = subprocess.run(
             [cli, "--list-sessions", "visible ANSWER", "--search-content", "--json"],
             cwd=work, env=env, capture_output=True, encoding="utf-8", check=True, timeout=20,
@@ -592,6 +604,7 @@ def main():
                       "sessionContinueEmptyExit": no_session.returncode,
                       "sessionForkExit": forked.returncode, "forkInspectExit": fork_inspected.returncode,
                       "sessionCompareExit": compared.returncode, "sessionExportExit": exported.returncode,
+                      "sessionExportJsonExit": exported_json.returncode,
                       "sessionDeleteExit": deleted.returncode, "sessionMissingDeleteExit": missing_delete.returncode,
                       "checkpointListJsonExit": checkpoints_json.returncode,
                       "checkpointListTextExit": checkpoints_text.returncode,
