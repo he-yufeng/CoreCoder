@@ -310,7 +310,51 @@ def main():
             "models": {"gpt-4o-mini": {"prompt_tokens": 40, "completion_tokens": 20}},
         }]
         assert "project check" not in by_project.stdout
+        by_model = subprocess.run(
+            [cli, "--usage-report", "--by-model", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not by_model.stderr
+        model_rows = json.loads(by_model.stdout)["models"]
+        assert model_rows == [{
+            "model": "gpt-4o-mini", "sessions": 3, "prompt_tokens": 1080,
+            "completion_tokens": 540, "total_tokens": 1620,
+            "estimated_cost_usd": model_rows[0]["estimated_cost_usd"],
+        }]
+        assert abs(model_rows[0]["estimated_cost_usd"] - 0.000486) < 1e-12
+        assert "project check" not in by_model.stdout
+        by_model_text = subprocess.run(
+            [cli, "--usage-report", "--by-model"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Model usage:" in by_model_text.stdout
+        assert "gpt-4o-mini: 3 sessions, 1080 prompt + 540 completion = 1620 total, ~$" in by_model_text.stdout
+        assert "project check" not in by_model_text.stdout
+        bad_by_model = subprocess.run(
+            [cli, "--by-model"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert bad_by_model.returncode == 2 and "--by-model requires --usage-report" in bad_by_model.stderr
         pricing_file = Path(work) / ".corecoder" / "pricing.json"
+        assert not pricing_file.exists()
+        pricing_file.write_text('{"gpt-4o-mini": "not-a-pair"}', encoding="utf-8")
+        malformed_override = subprocess.run(
+            [cli, "--usage-report", "--by-model", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert abs(json.loads(malformed_override.stdout)["models"][0]["estimated_cost_usd"] - 0.000486) < 1e-12
+        assert pricing_file.read_text(encoding="utf-8") == '{"gpt-4o-mini": "not-a-pair"}'
+        pricing_file.unlink()
+        pricing_conflict = subprocess.run(
+            [cli, "--pricing", "--doctor"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert pricing_conflict.returncode == 2 and "not allowed with argument" in pricing_conflict.stderr
+        set_price_conflict = subprocess.run(
+            [cli, "--set-price", "wheel-custom", "0.5", "2", "--remove-price", "wheel-custom"],
+            cwd=work, env=env, capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert set_price_conflict.returncode == 2 and "not allowed with argument" in set_price_conflict.stderr
         assert not pricing_file.exists()
         set_price = subprocess.run(
             [cli, "--set-price", "wheel-custom", "0.5", "2"], cwd=work, env=env,
@@ -665,8 +709,12 @@ def main():
                       "doctorStatus": doctor_report["ok"],
                       "sessionContentExit": content_search.returncode, "sessionContextExit": context.returncode,
                       "usageReportJsonExit": aggregate_json.returncode, "usageReportTextExit": aggregate_text.returncode,
+                      "usageByModelExit": by_model.returncode, "usageByModelTextExit": by_model_text.returncode,
+                      "usageByModelBadExit": bad_by_model.returncode,
                       "pricingSetExit": set_price.returncode, "pricingJsonExit": pricing_report.returncode,
                       "pricingRemoveExit": remove_price.returncode,
+                      "pricingConflictExit": pricing_conflict.returncode,
+                      "pricingSetConflictExit": set_price_conflict.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
                       "sessionBackupExit": backed_up.returncode, "sessionRestoreExit": restored.returncode,
                       "sessionRestoreAgainExit": restored_again.returncode,

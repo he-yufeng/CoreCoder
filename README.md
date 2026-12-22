@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.3k-line engine inside 6,043 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,113 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2416_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-2451_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,416 engine / 6,043 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,451 engine / 6,113 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,416 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,043 physical lines, 5,193 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,451 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,113 physical lines, 5,256 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -94,9 +94,9 @@ Laid out flat, the whole project is this big. Skim it before you clone and you'l
 ```
 corecoder/
 ├── agent.py        agent loop + parallel tool exec       241 lines   ← start here
-├── llm.py          streaming client + retry + cost + budget 464 lines
+├── llm.py          streaming client + retry + cost + budget 466 lines
 ├── context.py      context compaction and usage estimate  288 lines
-├── session.py      save / resume / fork / export / backup / restore / title / pin / delete  943 lines
+├── session.py      save / resume / fork / export / backup / restore / title / pin / delete  983 lines
 ├── permissions.py  consent for mutating tools              83 lines
 ├── hooks.py        Pre/PostToolUse shell hooks             87 lines
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
@@ -105,7 +105,7 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       1226 lines
+├── cli.py          REPL + slash commands + one-shot       1254 lines
 ├── config.py       env-var config                          83 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
@@ -200,7 +200,7 @@ I also wrote a bilingual source-reading series, one intro plus eight parts, each
 
 Once you understand it, the natural next step is to fork. Getting started doesn't take much:
 
-- **Swap in a model you actually use.** It's the two env vars from above; `llm.py` (464 lines) is the entry point for all provider adaptation.
+- **Swap in a model you actually use.** It's the two env vars from above; `llm.py` (466 lines) is the entry point for all provider adaptation.
 - **Add a tool of your own.** Write a new file against the tool base class in `tools/base.py` (32 lines): run tests, fetch a page, call an LSP, whatever. The end of the second essay walks you through your first one by hand.
 - **Rewrite the system prompt.** `prompt.py` is all of 54 lines; change one line and you'll watch the agent's temperament shift. It's the cheapest "change one thing, see a result" in the whole project.
 - **Import it as a library.** The top level exports `Agent`, `LLM`, and `Config`, ready to embed in your own program:
@@ -283,9 +283,9 @@ Run `corecoder --inspect-session ID --tool-failures --json` to count saved repli
 
 Every `/save` records the session's cumulative provider usage and updates the current archive after the first save, keeping its title, pin and directory; `/reset` clears the messages and the accumulated usage for a fresh session, and `corecoder -r ID` restores usage so `/tokens` continues across restarts, including fallback-model totals. Read it offline with `corecoder --inspect-session ID --usage --json`: the `usage` object has `prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd` (null if any recorded model has no price) and per-model counts. Sessions saved before usage was recorded return `usage: null`, or `Usage: not recorded` in the text view; without `--usage` the existing JSON fields are unchanged.
 
-To add up usage across saved sessions, run `corecoder --usage-report [--json] [--here]`. It reads local archives offline, prints per-session and per-model token totals, and estimates cost with the same pricing table as `--usage`; a missing price gives `null` in JSON or `cost unavailable` in text. Sessions without recorded usage are counted separately, `--here` limits the report to the current directory, and no message text is printed or changed. Add `--since YYYY-MM-DD` or `--until YYYY-MM-DD` to include only sessions saved in that inclusive date window; the JSON report then carries `since` and `until`, and sessions with an unknown saved date are left out while a window is active. Add `--daily` to break the same report down by saved date, newest date first, with session counts, per-model tokens and estimated cost for each day. JSON gains a `days` array only when this option is present; sessions with an unknown saved date stay in the overall totals but are omitted from the daily rows, and the text view says so explicitly. Add `--by-project` to group the same report by each session's recorded working directory, largest total first, with per-model tokens and estimated cost; sessions without a recorded directory stay in the totals but are omitted, and JSON gains a `projects` array only when this option is present.
+To add up usage across saved sessions, run `corecoder --usage-report [--json] [--here]`. It reads local archives offline, prints per-session and per-model token totals, and estimates cost with the same pricing table as `--usage`; a missing price gives `null` in JSON or `cost unavailable` in text. Sessions without recorded usage are counted separately, `--here` limits the report to the current directory, and no message text is printed or changed. Add `--since YYYY-MM-DD` or `--until YYYY-MM-DD` to include only sessions saved in that inclusive date window; the JSON report then carries `since` and `until`, and sessions with an unknown saved date are left out while a window is active. Add `--daily` to break the same report down by saved date, newest date first, with session counts, per-model tokens and estimated cost for each day. JSON gains a `days` array only when this option is present; sessions with an unknown saved date stay in the overall totals but are omitted from the daily rows, and the text view says so explicitly. Add `--by-project` to group the same report by each session's recorded working directory, largest total first, with per-model tokens and estimated cost; sessions without a recorded directory stay in the totals but are omitted, and JSON gains a `projects` array only when this option is present. Add `--by-model` to group the same report by model, largest total first, with the number of sessions, prompt and completion tokens and estimated cost for each model; JSON gains a `models` array only when this option is present.
 
-To inspect or change the prices behind those estimates without editing JSON by hand, run `corecoder --pricing`. It lists every effective model with its input and output rate in USD per million tokens, marks entries that come from your overrides, and needs no API key. Add `--json` for `{path, models}` where each model has `model`, `input`, `output` and `source` (`builtin` or `override`). `corecoder --set-price MODEL INPUT OUTPUT` stores a finite non-negative override in `~/.corecoder/pricing.json` atomically while preserving the other entries, and `corecoder --remove-price MODEL` removes one override (missing overrides exit 1). Invalid model names or rates are usage errors, and a malformed existing pricing file is reported and left untouched instead of being overwritten.
+To inspect or change the prices behind those estimates without editing JSON by hand, run `corecoder --pricing`. It lists every effective model with its input and output rate in USD per million tokens, marks entries that come from your overrides, and needs no API key. Add `--json` for `{path, models}` where each model has `model`, `input`, `output` and `source` (`builtin` or `override`). `corecoder --set-price MODEL INPUT OUTPUT` stores a finite non-negative override in `~/.corecoder/pricing.json` atomically while preserving the other entries, and `corecoder --remove-price MODEL` removes one override (missing overrides exit 1). Invalid model names or rates are usage errors, and a malformed existing pricing file is reported and left untouched instead of being overwritten. Cost estimation applies the same entry validation as `--pricing`: a malformed file is ignored as a whole and the built-in prices stay in effect. `--pricing`, `--set-price` and `--remove-price` are standalone offline modes and cannot be combined with each other or with another offline command such as `--doctor` or `--usage-report`.
 
 To review a conversation without resuming it, run `corecoder --export-session ID > dialogue.md`. The UTF-8 Markdown includes retained user and assistant text in order. It leaves out internal summaries and structured tool data, does not change the archive, and needs no API key. Compacted turns are not recovered, and the text is not redacted. Add `--format json` to get the same retained dialogue as one machine-readable object: `session_id`, `model`, `saved_at`, optional `cwd` and `title`, plus `messages` as ordered `role`/`content` pairs. The JSON export has the same omissions as Markdown, and `--format` is only valid with `--export-session`.
 

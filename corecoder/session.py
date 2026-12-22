@@ -653,6 +653,20 @@ class UsageProject:
 
 
 @dataclass(frozen=True)
+class UsageModel:
+    """Recorded token usage for one model across saved sessions."""
+
+    model: str
+    sessions: int
+    prompt_tokens: int
+    completion_tokens: int
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
 class UsageReport:
     """Recorded token usage summed across saved sessions."""
 
@@ -748,6 +762,32 @@ def usage_by_project(sessions: list[SavedSession]) -> list[UsageProject]:
         for path, bucket in projects.items()
     ]
     entries.sort(key=lambda entry: (-entry.total_tokens, entry.path))
+    return entries
+
+
+def usage_by_model(sessions: list[SavedSession]) -> list[UsageModel]:
+    """Group saved usage by recorded model, largest total first."""
+    models: dict[str, dict] = {}
+    for saved in sessions:
+        if saved.usage is None:
+            continue
+        for model, (prompt, completion) in saved.usage.models.items():
+            bucket = models.setdefault(model, {
+                "sessions": 0, "prompt_tokens": 0, "completion_tokens": 0,
+            })
+            bucket["sessions"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
+    entries = [
+        UsageModel(
+            model=model,
+            sessions=bucket["sessions"],
+            prompt_tokens=bucket["prompt_tokens"],
+            completion_tokens=bucket["completion_tokens"],
+        )
+        for model, bucket in models.items()
+    ]
+    entries.sort(key=lambda entry: (-entry.total_tokens, entry.model))
     return entries
 
 

@@ -79,7 +79,7 @@ def test_set_price_rejects_bad_arguments_without_touching_file(isolated_pricing,
         (["--set-price", "bad name", "1", "2"], "without whitespace"),
         (["--set-price", "   ", "1", "2"], "without whitespace"),
         (["--remove-price", "bad name"], "without whitespace"),
-        (["--pricing", "--set-price", "m", "1", "2"], "cannot be combined"),
+        (["--pricing", "--set-price", "m", "1", "2"], "not allowed with argument"),
         (["--set-price", "m", "1", "2", "--json"], "--json requires"),
     ]
     for argv, expected in bad_cases:
@@ -138,3 +138,45 @@ def test_pricing_modes_cannot_combine_with_prompt_or_demo(isolated_pricing, monk
             _run(monkeypatch, argv)
         assert error.value.code == 2
         capsys.readouterr()
+
+
+def test_price_edit_flags_conflict_with_other_offline_modes(isolated_pricing, monkeypatch, capsys):
+    conflicting = [
+        ["--set-price", "m", "1", "2", "--doctor"],
+        ["--remove-price", "m", "--usage-report"],
+        ["--set-price", "m", "1", "2", "--list-sessions"],
+        ["--remove-price", "m", "--delete-session", "abc"],
+        ["--set-price", "m", "1", "2", "--continue"],
+    ]
+    for argv in conflicting:
+        with pytest.raises(SystemExit) as error:
+            _run(monkeypatch, argv)
+        assert error.value.code == 2
+        assert "not allowed with argument" in capsys.readouterr().err
+    assert not isolated_pricing.exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"gpt-4o": "15"}',
+        '{"gpt-4o": [true, false]}',
+        '{"gpt-4o": [-10, -20]}',
+        '{"gpt-4o": ["nan", 1]}',
+        '{"gpt-4o": [1, 2, 999]}',
+        '{"gpt-4o": [1]}',
+    ],
+)
+def test_llm_pricing_ignores_malformed_override_file(isolated_pricing, text):
+    isolated_pricing.parent.mkdir(parents=True, exist_ok=True)
+    isolated_pricing.write_text(text, encoding="utf-8")
+
+    # gpt-4o built-in price is (2.5, 10)
+    assert llm.estimate_cost_for_usage({"gpt-4o": (1_000_000, 1_000_000)}) == pytest.approx(12.5)
+
+
+def test_llm_pricing_uses_valid_override(isolated_pricing):
+    isolated_pricing.parent.mkdir(parents=True, exist_ok=True)
+    isolated_pricing.write_text('{"gpt-4o": [1, 4]}', encoding="utf-8")
+
+    assert llm.estimate_cost_for_usage({"gpt-4o": (1_000_000, 1_000_000)}) == pytest.approx(5.0)
