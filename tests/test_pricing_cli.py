@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import sys
 
@@ -57,7 +58,8 @@ def test_set_price_creates_owned_file_and_preserves_other_overrides(isolated_pri
         "keep-me": [0.5, 1.5],
         "new-model": [0.25, 1.5],
     }
-    assert stat.S_IMODE(isolated_pricing.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(isolated_pricing.stat().st_mode) == 0o600
     assert llm.estimate_cost_for_usage({"new-model": (1_000_000, 1_000_000)}) == pytest.approx(1.75)
 
 
