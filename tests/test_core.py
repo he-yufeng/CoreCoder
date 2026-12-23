@@ -595,7 +595,7 @@ class TestLLMParamFallback:
         return [
             SimpleNamespace(
                 usage=None,
-                choices=[SimpleNamespace(delta=SimpleNamespace(content="ok", tool_calls=None))],
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="ok", tool_calls=None), finish_reason="stop")],
             )
         ]
 
@@ -647,7 +647,7 @@ class TestLLMParamFallback:
                     "type": "invalid_request_error",
                 }})
             chunk = {"id": "reply", "object": "chat.completion.chunk", "created": 0,
-                     "model": "kimi-k3", "choices": [{"index": 0, "delta": {"content": "ok"}}]}
+                     "model": "kimi-k3", "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
             return httpx.Response(200, headers={"content-type": "text/event-stream"},
                                   text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n")
 
@@ -725,7 +725,7 @@ class TestReasoningPassthrough:
             SimpleNamespace(
                 usage=SimpleNamespace(prompt_tokens=5, completion_tokens=3),
                 choices=[SimpleNamespace(delta=SimpleNamespace(
-                    content=None, tool_calls=None, reasoning_content="hard"))],
+                    content=None, tool_calls=None, reasoning_content="hard"), finish_reason="stop")],
             ),
         ]
 
@@ -759,7 +759,7 @@ class TestReasoningPassthrough:
             SimpleNamespace(
                 usage=None,
                 choices=[SimpleNamespace(delta=SimpleNamespace(
-                    content="answer", tool_calls=None, reasoning="ponder"))],
+                    content="answer", tool_calls=None, reasoning="ponder"), finish_reason="stop")],
             ),
         ]
         reasoning_parts = []
@@ -781,7 +781,7 @@ class TestReasoningToolHistory:
         return llm
 
     @staticmethod
-    def _chunk(reasoning_content=None, reasoning=None, tool_calls=None):
+    def _chunk(reasoning_content=None, reasoning=None, tool_calls=None, finish_reason=None):
         from types import SimpleNamespace
 
         delta = SimpleNamespace(
@@ -793,7 +793,7 @@ class TestReasoningToolHistory:
             delta.reasoning = reasoning
         return SimpleNamespace(
             usage=None,
-            choices=[SimpleNamespace(delta=delta)],
+            choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)],
         )
 
     @staticmethod
@@ -816,7 +816,7 @@ class TestReasoningToolHistory:
         llm = self._make_llm()
         llm.client.chat.completions.create.return_value = [
             self._chunk(reasoning_content="think "),
-            self._chunk(reasoning_content="hard", tool_calls=self._tool_call()),
+            self._chunk(reasoning_content="hard", tool_calls=self._tool_call(), finish_reason="tool_calls"),
         ]
         reasoning_parts = []
 
@@ -834,7 +834,7 @@ class TestReasoningToolHistory:
         llm = self._make_llm()
         llm.client.chat.completions.create.return_value = [
             self._chunk(reasoning_content=""),
-            self._chunk(tool_calls=self._tool_call()),
+            self._chunk(tool_calls=self._tool_call(), finish_reason="tool_calls"),
         ]
 
         result = llm.chat(messages=[{"role": "user", "content": "read a.py"}])
@@ -846,7 +846,7 @@ class TestReasoningToolHistory:
     def test_tool_call_message_omits_absent_reasoning(self):
         llm = self._make_llm()
         llm.client.chat.completions.create.return_value = [
-            self._chunk(tool_calls=self._tool_call()),
+            self._chunk(tool_calls=self._tool_call(), finish_reason="tool_calls"),
         ]
 
         result = llm.chat(messages=[{"role": "user", "content": "read a.py"}])
@@ -858,7 +858,7 @@ class TestReasoningToolHistory:
         llm = self._make_llm()
         llm.client.chat.completions.create.return_value = [
             self._chunk(reasoning="ponder"),
-            self._chunk(tool_calls=self._tool_call()),
+            self._chunk(tool_calls=self._tool_call(), finish_reason="tool_calls"),
         ]
         reasoning_parts = []
 
@@ -892,11 +892,18 @@ class TestReasoningToolHistory:
                             "object": "chat.completion.chunk",
                             "created": 0,
                             "model": "kimi-k2.5",
-                            "choices": [{"index": 0, "delta": delta}],
+                            "choices": [{
+                                "index": 0,
+                                "delta": delta,
+                                "finish_reason": (
+                                    ("tool_calls" if "tool_calls" in delta else "stop")
+                                    if i == len(deltas) - 1 else None
+                                ),
+                            }],
                         }
                     )
                 )
-                for delta in deltas
+                for i, delta in enumerate(deltas)
             )
             return httpx.Response(
                 200,
@@ -1005,7 +1012,7 @@ class TestMidStreamRetry:
         return iter([SimpleNamespace(
             usage=SimpleNamespace(prompt_tokens=7, completion_tokens=2),
             choices=[SimpleNamespace(delta=SimpleNamespace(
-                content="full", tool_calls=None, reasoning_content=None))],
+                content="full", tool_calls=None, reasoning_content=None), finish_reason="stop")],
         )])
 
     @staticmethod
@@ -1120,7 +1127,7 @@ class TestModelFallback:
         return iter([SimpleNamespace(
             usage=SimpleNamespace(prompt_tokens=7, completion_tokens=2),
             choices=[SimpleNamespace(delta=SimpleNamespace(
-                content="full", tool_calls=None, reasoning_content=None))],
+                content="full", tool_calls=None, reasoning_content=None), finish_reason="stop")],
         )])
 
     def test_request_error_does_not_try_fallback(self):
@@ -1180,7 +1187,7 @@ class TestModelFallback:
                 }})
             chunks = [
                 {"id": "reply", "object": "chat.completion.chunk", "created": 0,
-                 "model": "gpt-4o-mini", "choices": [{"index": 0, "delta": {"content": "recovered"}}]},
+                 "model": "gpt-4o-mini", "choices": [{"index": 0, "delta": {"content": "recovered"}, "finish_reason": "stop"}]},
                 {"id": "reply", "object": "chat.completion.chunk", "created": 0,
                  "model": "gpt-4o-mini", "choices": [],
                  "usage": {"prompt_tokens": 7, "completion_tokens": 2}},

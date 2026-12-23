@@ -249,7 +249,10 @@ def test_shared_llm_usage_accounting_is_serialized():
     llm.total_completion_tokens = InstrumentedInt()
     chunk = SimpleNamespace(
         usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
-        choices=[],
+        choices=[SimpleNamespace(
+            delta=SimpleNamespace(content=None, tool_calls=None),
+            finish_reason="stop",
+        )],
     )
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda _: llm._drain(iter([chunk]), None, None), range(4)))

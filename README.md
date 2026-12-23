@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.4k-line engine inside 6,113 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,163 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2451_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-2481_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,451 engine / 6,113 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,481 engine / 6,163 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,451 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,113 physical lines, 5,256 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,481 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,163 physical lines, 5,295 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -93,8 +93,8 @@ Laid out flat, the whole project is this big. Skim it before you clone and you'l
 
 ```
 corecoder/
-├── agent.py        agent loop + parallel tool exec       241 lines   ← start here
-├── llm.py          streaming client + retry + cost + budget 466 lines
+├── agent.py        agent loop + parallel tool exec       265 lines   ← start here
+├── llm.py          streaming client + retry + cost + budget 483 lines
 ├── context.py      context compaction and usage estimate  288 lines
 ├── session.py      save / resume / fork / export / backup / restore / title / pin / delete  983 lines
 ├── permissions.py  consent for mutating tools              83 lines
@@ -105,7 +105,7 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       1254 lines
+├── cli.py          REPL + slash commands + one-shot       1263 lines
 ├── config.py       env-var config                          83 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
@@ -200,7 +200,7 @@ I also wrote a bilingual source-reading series, one intro plus eight parts, each
 
 Once you understand it, the natural next step is to fork. Getting started doesn't take much:
 
-- **Swap in a model you actually use.** It's the two env vars from above; `llm.py` (466 lines) is the entry point for all provider adaptation.
+- **Swap in a model you actually use.** It's the two env vars from above; `llm.py` (483 lines) is the entry point for all provider adaptation.
 - **Add a tool of your own.** Write a new file against the tool base class in `tools/base.py` (32 lines): run tests, fetch a page, call an LSP, whatever. The end of the second essay walks you through your first one by hand.
 - **Rewrite the system prompt.** `prompt.py` is all of 54 lines; change one line and you'll watch the agent's temperament shift. It's the cheapest "change one thing, see a result" in the whole project.
 - **Import it as a library.** The top level exports `Agent`, `LLM`, and `Config`, ready to embed in your own program:
@@ -310,6 +310,9 @@ Session IDs are sanitized to safe characters before they become filenames, every
 To check or recover pending undo checkpoints without entering the REPL, run `corecoder --list-checkpoints` and `corecoder --undo-checkpoints N`. The list shows the same entries as `/checkpoints` without printing file contents; add `--json` to get an array of `index`, `path`, `action` and `state` records. `--undo-checkpoints N` restores up to N checkpoints with the same conflict protection as `/undo N`: if the newest checkpoint cannot be reverted because the file changed after the edit, it stops, keeps the checkpoint, and exits 1. Both commands work offline, need no API key, and leave saved sessions untouched.
 
 To diagnose a local setup before spending a request, run `corecoder --doctor` or `corecoder --doctor --json`. It reports the effective model and provider, whether an API key is present, the base URL with credentials, query and fragment removed, the `.env` location, `CORECODER.md`, workspace skills, hook counts, statically parsed MCP server entries, session count and pending checkpoints. It never prints key values, header values, env values or file contents, never runs hooks or starts MCP servers, and never contacts a provider. Malformed local configuration makes it exit 1; a missing API key is only a warning.
+
+
+A reply that stops at the output limit is not a finished answer. CoreCoder reads the provider's `finish_reason`: when a stream returns `length`, one-shot mode still prints the partial text but exits 1, and the REPL adds a warning line. Any tool call in that reply is not executed because its arguments may be cut off mid-JSON; the model gets an error saying the reply hit the limit and can retry with smaller arguments. A stream that ends without any `finish_reason` is treated as a dropped connection and goes through the same mid-stream retry as a 5xx.
 
 ## Permissions
 

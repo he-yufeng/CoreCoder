@@ -48,6 +48,14 @@ def main():
         permission = Permission(persist_path=malformed_store)
         assert permission.check("bash", {}) is None
         assert "non-interactive" in permission.check("edit_file", {})
+        from corecoder.agent import Agent as InstalledAgent
+        from corecoder.demo import ScriptedLLM
+        from corecoder.llm import LLMResponse
+
+        truncated = InstalledAgent(
+            llm=ScriptedLLM([LLMResponse(content="part", finish_reason="length")]),
+        )
+        assert truncated.chat("hi") == "part" and truncated.last_finish_reason == "length"
         sessions = Path(work) / ".corecoder" / "sessions"
         sessions.mkdir(parents=True)
         original = sessions / "wheel-session.json"

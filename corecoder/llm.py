@@ -22,6 +22,10 @@ class BudgetExceededError(RuntimeError):
     """No further provider call is allowed by the estimated-cost budget."""
 
 
+class IncompleteStreamError(RuntimeError):
+    """The provider stream ended without a finish_reason."""
+
+
 @dataclass
 class ToolCall:
     id: str
@@ -36,6 +40,7 @@ class LLMResponse:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     reasoning_content: str | None = None
+    finish_reason: str | None = None
 
     @property
     def message(self) -> dict:
@@ -281,7 +286,7 @@ class LLM:
             for attempt in range(3):
                 try:
                     return self._drain(stream, on_token, on_reasoning, model=model)
-                except (RateLimitError, APITimeoutError, APIConnectionError) as e:
+                except (RateLimitError, APITimeoutError, APIConnectionError, IncompleteStreamError) as e:
                     last_err = e
                 except APIError as e:
                     # retry 5xx mid-stream drops but not 4xx
@@ -304,6 +309,7 @@ class LLM:
         tc_map: dict[int, dict] = {}  # index -> {id, name, arguments_str}
         prompt_tok = 0
         completion_tok = 0
+        finish_reason: str | None = None
 
         for chunk in stream:
             # usage info comes in the final chunk; getattr-style reads stay safe
@@ -317,7 +323,10 @@ class LLM:
 
             if not getattr(chunk, "choices", None):
                 continue
-            delta = chunk.choices[0].delta
+            choice = chunk.choices[0]
+            if getattr(choice, "finish_reason", None):
+                finish_reason = choice.finish_reason
+            delta = choice.delta
 
             # thinking models stream their chain-of-thought separately; show
             # it when someone is listening, but never mix it into the reply.
@@ -352,6 +361,13 @@ class LLM:
                         if tc_delta.function.arguments:
                             tc_map[idx]["args"] += tc_delta.function.arguments
 
+        if finish_reason is None:
+            # OpenAI-compatible streams always end with a finish_reason; without
+            # one the connection was cut and the reply is only a fragment.
+            raise IncompleteStreamError(
+                "The provider stream ended without a finish_reason; the reply may be incomplete."
+            )
+
         # parse accumulated tool calls
         parsed: list[ToolCall] = []
         for idx in sorted(tc_map):
@@ -378,6 +394,7 @@ class LLM:
             reasoning_content=(
                 "".join(reasoning_parts) if reasoning_parts is not None else None
             ),
+            finish_reason=finish_reason,
         )
 
     def _call_with_retry(self, params: dict, max_retries: int = 3):

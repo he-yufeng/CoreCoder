@@ -15,7 +15,7 @@ from corecoder.llm import LLM, LiteLLM
 def _stream(content="ok", prompt=1000, completion=500):
     usage = types.SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion)
     delta = types.SimpleNamespace(content=content, tool_calls=None)
-    return iter([types.SimpleNamespace(usage=usage, choices=[types.SimpleNamespace(delta=delta)])])
+    return iter([types.SimpleNamespace(usage=usage, choices=[types.SimpleNamespace(delta=delta, finish_reason="stop")])])
 
 
 def _llm(budget, model="gpt-4o-mini"):
@@ -118,7 +118,7 @@ def test_configured_budget_serializes_shared_llm_calls():
             time.sleep(0.05)
             usage = types.SimpleNamespace(prompt_tokens=1, completion_tokens=1)
             delta = types.SimpleNamespace(content="ok", tool_calls=None)
-            yield types.SimpleNamespace(usage=usage, choices=[types.SimpleNamespace(delta=delta)])
+            yield types.SimpleNamespace(usage=usage, choices=[types.SimpleNamespace(delta=delta, finish_reason="stop")])
             with state_lock:
                 state["active"] -= 1
 
