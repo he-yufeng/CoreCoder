@@ -38,6 +38,7 @@ from .session import (
     backup_all_sessions,
     common_message_prefix,
     delete_session,
+    dialogue_markdown,
     export_all_sessions,
     file_activity,
     fork_session,
@@ -1081,6 +1082,19 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
         if user_input == "/checkpoints":
             _show_checkpoints()
             continue
+        if user_input == "/export" or user_input.startswith("/export "):
+            target = user_input[len("/export"):].strip()
+            text = dialogue_markdown(agent.messages, session_id or "")
+            if target:
+                try:
+                    Path(target).write_text(text, encoding="utf-8")
+                except OSError as exc:
+                    console.print(f"[red]Could not export the dialogue: {exc}[/red]", markup=False)
+                    continue
+                console.print(f"Exported to [cyan]{target}[/cyan]")
+            else:
+                sys.stdout.write(text)
+            continue
         undo_parts = user_input.split()
         if undo_parts[:1] == ["/undo"]:
             if len(undo_parts) > 2:
@@ -1239,6 +1253,7 @@ def _show_help():
         "  /context       Show the current context estimate and compaction thresholds\n"
         "  /compact       Compress conversation context\n"
         "  /diff          Show files modified this session\n"
+        "  /export [FILE] Export the dialogue as Markdown (stdout without FILE)\n"
         "  /checkpoints   List pending undo checkpoints newest first\n"
         "  /undo [N]      Revert the most recent file change, or the last N\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"

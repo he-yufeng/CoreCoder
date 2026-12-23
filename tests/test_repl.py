@@ -357,3 +357,37 @@ def test_save_persists_session_usage(monkeypatch, tmp_path, capsys):
     assert record.usage is not None
     assert record.usage.completion_tokens == 2
     assert record.usage.models == {"scripted-demo": (0, 2)}
+
+def test_export_writes_the_current_dialogue_as_markdown(monkeypatch, tmp_path, capsys):
+    agent = _agent([LLMResponse(content="hi there")])
+    agent.chat("hello")
+
+    target = tmp_path / "dialogue.md"
+    repl_with(monkeypatch, agent, [f"/export {target}", "quit"])
+
+    text = target.read_text(encoding="utf-8")
+    assert "## User" in text and "hello" in text
+    assert "## Assistant" in text and "hi there" in text
+    assert len(agent.messages) == 2
+    assert "Unknown command" not in capsys.readouterr().out
+
+
+def test_export_without_a_path_prints_markdown_to_stdout(monkeypatch, capsys):
+    agent = _agent([LLMResponse(content="hi there")])
+    agent.chat("hello")
+
+    repl_with(monkeypatch, agent, ["/export", "quit"])
+
+    out = capsys.readouterr().out
+    assert "## User" in out and "hello" in out
+    assert "## Assistant" in out and "hi there" in out
+
+
+def test_export_reports_an_unwritable_path_without_crashing(monkeypatch, tmp_path, capsys):
+    agent = _agent()
+    missing = tmp_path / "missing" / "dialogue.md"
+
+    repl_with(monkeypatch, agent, [f"/export {missing}", "quit"])
+
+    assert "Could not export the dialogue" in capsys.readouterr().out
+    assert agent.messages == []
