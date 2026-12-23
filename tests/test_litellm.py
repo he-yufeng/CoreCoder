@@ -20,8 +20,9 @@ class _Delta:
 
 
 class _Choice:
-    def __init__(self, delta):
+    def __init__(self, delta, finish_reason=None):
         self.delta = delta
+        self.finish_reason = finish_reason
 
 
 class _Usage:
@@ -31,14 +32,19 @@ class _Usage:
 
 
 class _Chunk:
-    def __init__(self, content=None, usage=None, tool_calls=None):
-        self.choices = [_Choice(_Delta(content=content, tool_calls=tool_calls))] if content or tool_calls else []
+    def __init__(self, content=None, usage=None, tool_calls=None, finish_reason=None):
+        self.choices = (
+            [_Choice(_Delta(content=content, tool_calls=tool_calls), finish_reason)]
+            if content or tool_calls else []
+        )
         self.usage = usage
 
 
 def _make_stream(contents, usage=None):
     """Create a fake stream from a list of content strings."""
     chunks = [_Chunk(content=c) for c in contents]
+    if chunks:
+        chunks[-1].choices[-1].finish_reason = "stop"
     if usage:
         chunks.append(_Chunk(usage=usage))
     else:

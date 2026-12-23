@@ -928,6 +928,13 @@ def _run_once(agent: Agent, prompt: str):
         console.print(f"\n[red]Error: {e}[/red]")
         sys.exit(1)
     print()
+    if getattr(agent, "last_finish_reason", None) == "length":
+        err_console.print(
+            "Error: the reply hit the max_tokens limit and is incomplete.",
+            style="red",
+            markup=False,
+        )
+        sys.exit(1)
 
 
 def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
@@ -1141,6 +1148,8 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
             else:
                 # response wasn't streamed (came after tool calls)
                 console.print(Markdown(response))
+            if getattr(agent, "last_finish_reason", None) == "length":
+                console.print("[yellow]The reply hit the max_tokens limit and is incomplete.[/yellow]")
         except KeyboardInterrupt:
             console.print("\n[yellow]Interrupted.[/yellow]")
         except Exception as e:  # noqa: BLE001

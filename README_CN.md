@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6113 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6163 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2451_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-2481_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2451 行 / 整包 6113 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2481 行 / 整包 6163 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2451 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6113 行、净 5256 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2481 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6163 行、净 5295 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -93,8 +93,8 @@ corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完�
 
 ```
 corecoder/
-├── agent.py        agent 主循环 + 并行工具执行       241 行   ← 从这里开始读
-├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   466 行
+├── agent.py        agent 主循环 + 并行工具执行       265 行   ← 从这里开始读
+├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   483 行
 ├── context.py      三层上下文压缩与占用估算            288 行
 ├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 删除  983 行
 ├── permissions.py  改动类工具的用户授权                83 行
@@ -106,7 +106,7 @@ corecoder/
 ├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1254 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1263 行
 ├── config.py       环境变量配置                        83 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── checkpoints.py  /undo 快照与回滚                     149 行
@@ -200,7 +200,7 @@ worker 名不能重复，依赖必须指向已有名字，循环依赖会在任�
 
 读懂之后，最自然的下一步就是 fork。起手不用伤筋动骨：
 
-- **换个你常用的模型。** 就是上面那两个环境变量，`llm.py`（466 行）是所有 provider 适配的入口。
+- **换个你常用的模型。** 就是上面那两个环境变量，`llm.py`（483 行）是所有 provider 适配的入口。
 - **加一件你自己的工具。** 照 `tools/base.py`（32 行）的工具基类写个新文件，跑测试、抓网页、调 LSP 都行，第二篇文章末尾手把手带你写第一个。
 - **改系统提示词。** `prompt.py` 才 54 行，改一句就能看到 agent 的脾气变了，是门槛最低的「改一处就有反馈」。
 - **直接当库 import。** 顶层导出了 `Agent`、`LLM`、`Config`，能嵌进你自己的程序：
@@ -310,6 +310,9 @@ corecoder --resume NEW_ID
 不想进 REPL 也可以查看或恢复待撤销检查点：`corecoder --list-checkpoints` 列出与 `/checkpoints` 相同的条目，不打印文件内容；加 `--json` 会返回由 `index`、`path`、`action`、`state` 组成的数组。`corecoder --undo-checkpoints N` 最多恢复 N 份检查点，冲突保护与 `/undo N` 相同：如果最新的检查点因为文件在编辑后被修改而无法恢复，就停下、保留该检查点并以退出码 1 结束。两个命令都离线运行，不需要 API key，也不会改动已保存会话。
 
 在花请求额度之前想先核对本机配置，用 `corecoder --doctor` 或 `corecoder --doctor --json`。它报告实际生效的模型和 provider、是否配置了 API key、去掉账号密码、查询串和 fragment 的 base URL、`.env` 位置、`CORECODER.md`、工作区技能、钩子数量、静态检查的 MCP 服务器配置、会话数量和待撤销检查点。它不打印任何 key、header、env 的值或文件正文，不执行钩子、不启动 MCP 服务器，也不连接 provider。本地配置格式损坏时退出 1；只缺 API key 时仅记为警告。
+
+
+回答在输出上限处被截断时，不能算一个完整的答案。CoreCoder 会读 provider 返回的 `finish_reason`：流以 `length` 结束时，一次性模式仍会打印已生成的部分，但以退出码 1 结束；REPL 会多打一行提示。该回复里的工具调用不会被执行，因为参数可能在 JSON 中途被截断；模型会收到一条说明撞到上限、可以拆小重试的错误。流在没有任何 `finish_reason` 的情况下结束，按断连处理，和 5xx 一样走流中重试。
 
 ## 权限
 

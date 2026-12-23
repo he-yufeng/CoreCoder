@@ -43,6 +43,9 @@ class Agent:
         self.max_rounds = max_rounds
         self._system = system_prompt(self.tools, project_instructions=project_instructions)
         self.plan_mode = False  # toggled by /plan; while on, mutating tools are refused
+        # finish_reason of the model reply that ended the last chat() turn
+        # ("length" means the answer was cut off at max_tokens)
+        self.last_finish_reason: str | None = None
 
         # wire up sub-agent capability
         for t in self.tools:
@@ -71,6 +74,7 @@ class Agent:
     def chat(self, user_input: str, on_token=None, on_tool=None, on_reasoning=None) -> str:
         """Process one user message. May involve multiple LLM/tool rounds."""
         self.messages.append({"role": "user", "content": user_input})
+        self.last_finish_reason = None
         self.context.maybe_compress(self.messages, self.llm)
 
         for _ in range(self.max_rounds):
@@ -80,6 +84,26 @@ class Agent:
                 on_token=on_token,
                 on_reasoning=on_reasoning,
             )
+            self.last_finish_reason = resp.finish_reason
+
+            # The reply hit the output limit. A tool call may be cut off
+            # mid-JSON, so never run it: answer the call with an error and
+            # let the model retry with a smaller call.
+            if resp.finish_reason == "length" and resp.tool_calls:
+                self.messages.append(resp.message)
+                for tc in resp.tool_calls:
+                    self.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": (
+                            "Error: the reply hit the max_tokens limit while writing "
+                            f"this {tc.name or 'tool'} call, so it was not executed. "
+                            "Retry with smaller arguments, or split the work into "
+                            "several calls."
+                        ),
+                    })
+                self.context.maybe_compress(self.messages, self.llm)
+                continue
 
             # no tool calls -> LLM is done, return text
             if not resp.tool_calls:
