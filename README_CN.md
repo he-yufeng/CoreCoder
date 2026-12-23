@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6188 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6339 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2487 行 / 整包 6188 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2487 行 / 整包 6339 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2487 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6188 行、净 5316 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2487 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6339 行、净 5450 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -76,6 +76,8 @@ pip install -e .
 
 需要扛 provider 侧故障时，可以配置有序 fallback 链，例如 `CORECODER_FALLBACK_MODELS=gpt-5.4-mini,deepseek-chat`。第一个之后的模型必须也属于当前配置的 provider；LiteLLM 则沿用它自己的跨 provider 模型串。只有建连阶段的瞬时故障重试耗尽后才切换，400 不会被换模型掩盖，已经开始返回内容的流也不会换模型重放。CLI 会在 stderr 标出实际启用的备用模型，每次响应的 token 成本也按真正提供服务的模型计算。
 
+不想每次开新 shell 都重设 provider，可以运行 `corecoder --save-provider --model deepseek-chat --base-url https://api.deepseek.com --provider openai`。它只把模型、base URL 和后端写进 `~/.corecoder/config.json`。生效顺序仍是命令行参数优先，其次环境变量，最后才是保存的默认值。`--clear-provider` 删除这份配置，`--doctor` 可核对最终生效值。API key 永远不会写入；带账号密码、查询串或 fragment 的 URL 会被拒绝，不会落盘。
+
 要给本地估算费用设上限，可以设 `CORECODER_MAX_COST_USD=0.25`。启用预算后，CoreCoder 会在每次请求前检查已报告的用量，并串行化共享同一个 LLM 的调用，避免子 agent 并发绕过检查。已经在途的响应可能越过上限，但下一次调用会抛出 `BudgetExceededError`。如果已有用量找不到价格，后续调用也会停下，直到在 `~/.corecoder/pricing.json` 里补齐价格。这是本地估算，不是 provider 账单或请求前的费用预留；设为 0 会挡住第一次调用。
 
 Kimi、Qwen 这些同样是改这两个变量；连 OpenAI 兼容接口都不给的 provider，装上可选的 LiteLLM 后端（`pip install "corecoder[litellm]"`）能路由一百多家。第三篇文章把这块讲得更细。思考模型也是一等公民：deepseek-reasoner、kimi-k3 这类模型的思考过程会实时流出来，CoreCoder 把它用暗色显示出来。普通回答不把思考过程放进对话历史；Kimi 和 DeepSeek 的工具调用轮则按 thinking 协议要求，把 `reasoning_content` 带进下一次请求。key 可以直接 `export`，也可以在项目根目录扔个 `.env`，启动时自动加载。然后：
@@ -106,8 +108,8 @@ corecoder/
 ├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1278 行
-├── config.py       环境变量配置                        83 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1319 行
+├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── checkpoints.py  /undo 快照与回滚                     149 行
 ├── demo.py         离线端到端演示                       101 行

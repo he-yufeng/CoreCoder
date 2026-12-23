@@ -15,7 +15,7 @@ from rich.panel import Panel
 
 from . import __version__
 from .agent import Agent
-from .config import Config
+from .config import Config, ProviderConfigError, clear_provider_defaults, save_provider_defaults
 from .context import ContextManager, context_usage
 from .hooks import load_hooks
 from .instructions import ProjectInstructionsError, load_project_instructions
@@ -71,6 +71,7 @@ def _parse_args():
     )
     p.add_argument("-m", "--model", help="Model name (default: $CORECODER_MODEL or gpt-5.5)")
     p.add_argument("--base-url", help="API base URL (default: $OPENAI_BASE_URL)")
+    p.add_argument("--provider", choices=["openai", "litellm"], help="LLM backend (default: $CORECODER_PROVIDER or openai)")
     p.add_argument("--api-key", help="API key (default: $OPENAI_API_KEY)")
     p.add_argument("-p", "--prompt", help="One-shot prompt (non-interactive mode)")
     p.add_argument("--yes", action="store_true", help="Auto-approve every tool call (for scripts and CI)")
@@ -106,6 +107,8 @@ def _parse_args():
     sessions.add_argument("--pricing", action="store_true", help="List effective per-model prices in USD per million tokens offline")
     sessions.add_argument("--set-price", nargs=3, metavar=("MODEL", "INPUT", "OUTPUT"), help="Store a per-model price override in pricing.json offline")
     sessions.add_argument("--remove-price", metavar="MODEL", help="Remove a stored per-model price override offline")
+    sessions.add_argument("--save-provider", action="store_true", help="Save non-secret model, base URL and provider defaults offline")
+    sessions.add_argument("--clear-provider", action="store_true", help="Remove saved provider defaults offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
@@ -145,6 +148,10 @@ def _parse_args():
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
         p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
+    if args.save_provider and args.api_key:
+        p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
+    if args.clear_provider and (args.model or args.base_url or args.provider):
+        p.error("--clear-provider cannot be combined with --model, --base-url or --provider")
     if args.set_price is not None:
         model, input_text, output_text = args.set_price
         try:
@@ -208,6 +215,8 @@ def _parse_args():
             ("--pricing", args.pricing),
             ("--set-price", args.set_price is not None),
             ("--remove-price", args.remove_price is not None),
+            ("--save-provider", args.save_provider),
+            ("--clear-provider", args.clear_provider),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
@@ -542,6 +551,32 @@ def _undo_pending_checkpoints(steps: int) -> bool:
 def main():
     args = _parse_args()
 
+    if args.save_provider:
+        try:
+            config = Config.from_env()
+            save_provider_defaults(
+                model=args.model or config.model,
+                base_url=args.base_url if args.base_url is not None else config.base_url,
+                provider=args.provider or config.provider,
+            )
+        except (OSError, ValueError) as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        console.print("Saved provider defaults; API keys were not written.", markup=False)
+        return
+
+    if args.clear_provider:
+        try:
+            clear_provider_defaults()
+        except KeyError:
+            err_console.print("No saved provider defaults.", style="red", markup=False)
+            raise SystemExit(1) from None
+        except (OSError, ValueError) as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        console.print("Removed saved provider defaults.", markup=False)
+        return
+
     if args.pricing:
         try:
             payload = pricing_payload()
@@ -814,7 +849,11 @@ def main():
             err_console.print(f"No saved sessions found{where}.", style="red", markup=False)
             raise SystemExit(1)
     saved = _require_saved_session(session_id) if session_id is not None else None
-    config = Config.from_env()
+    try:
+        config = Config.from_env()
+    except ProviderConfigError as exc:
+        err_console.print(str(exc), style="red", markup=False)
+        raise SystemExit(1) from None
 
     # CLI args override the saved model and environment defaults.
     if args.model:
@@ -823,6 +862,8 @@ def main():
         config.model = saved.model
     if args.base_url:
         config.base_url = args.base_url
+    if args.provider:
+        config.provider = args.provider
     if args.api_key:
         config.api_key = args.api_key
 

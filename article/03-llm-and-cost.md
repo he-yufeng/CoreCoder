@@ -185,7 +185,7 @@ Tokens: 12043 prompt + 3201 completion = 15244 total  (~$0.0621)
 
 ## 配置从哪来
 
-最后串一下 `config.py`（83 行）。它从环境变量读配置，带一个合理的优先级：
+最后串一下 `config.py`（193 行）。它按合理顺序解析保存的 provider 默认值、环境变量和显式命令行参数：
 
 ```python
 api_key = (
@@ -196,7 +196,7 @@ api_key = (
 )
 ```
 
-专属变量优先，然后退到通用的 `OPENAI_API_KEY`，再退到 `DEEPSEEK_API_KEY`。它还会从当前目录往上一直找到家目录，加载 `.env` 文件（`override=False`，不覆盖你已经设好的真环境变量）。这样你在项目目录放一个 `.env`，进来就能用，不用每次 export。小事，但顺手。
+专属变量优先，然后退到通用的 `OPENAI_API_KEY`，再退到 `DEEPSEEK_API_KEY`。它还会从当前目录往上一直找到家目录，加载 `.env` 文件（`override=False`，不覆盖你已经设好的真环境变量）。这样你在项目目录放一个 `.env`，进来就能用，不用每次 export。`--save-provider` 只把模型、base URL 和后端存给后续启动，环境变量和显式参数仍然优先。key 不会写进去，带账号密码或查询串的 URL 也会被拒绝，不会落盘。
 
 ## 这一篇带走什么
 

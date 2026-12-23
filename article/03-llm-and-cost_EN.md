@@ -185,7 +185,7 @@ Of course this is only an estimate; the price table goes stale, and cache discou
 
 ## Where config comes from
 
-Finally, a thread through `config.py` (83 lines). It reads config from environment variables with a sensible priority:
+Finally, a thread through `config.py` (193 lines). It resolves saved provider defaults, environment variables and explicit CLI values with a sensible priority:
 
 ```python
 api_key = (
@@ -196,7 +196,7 @@ api_key = (
 )
 ```
 
-The dedicated variable wins, then it falls back to the generic `OPENAI_API_KEY`, then to `DEEPSEEK_API_KEY`. It also walks up from the current directory to the home directory loading a `.env` file (`override=False`, so it won't overwrite the real environment variables you've already set). This way you drop a `.env` in the project directory and it works on entry, no need to export every time. A small thing, but handy.
+The dedicated variable wins, then it falls back to the generic `OPENAI_API_KEY`, then to `DEEPSEEK_API_KEY`. It also walks up from the current directory to the home directory loading a `.env` file (`override=False`, so it won't overwrite the real environment variables you've already set). This way you drop a `.env` in the project directory and it works on entry, no need to export every time. `--save-provider` persists only the model, base URL and backend for later launches; the environment and explicit flags still override them. Keys are never included, and a URL with credentials or a query is refused rather than written.
 
 ## What this piece leaves you with
 
