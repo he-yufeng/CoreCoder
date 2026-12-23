@@ -236,6 +236,27 @@ def _publish_session_bytes(path: Path, payload: bytes, *, create_only: bool) -> 
                 logging.getLogger(__name__).warning("Could not remove temporary session file")
 
 
+def _retained_dialogue(messages: list[dict]) -> Iterator[tuple[str, str]]:
+    start = 2 if ContextManager.has_summary_prefix(messages) else 0
+    for index in range(start, len(messages)):
+        message = messages[index]
+        role = message["role"]
+        content = message.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            yield role, content
+
+
+def dialogue_markdown(messages: list[dict], session_id: str = "") -> str:
+    """Markdown view of the retained dialogue, matching SavedSession.to_markdown."""
+    header = f"# Session {session_id}" if session_id else "# Session"
+    sections = [header]
+    for role, content in _retained_dialogue(messages):
+        sections.append(f"## {role.capitalize()}\n\n{content}")
+    if len(sections) == 1:
+        sections.append("No retained dialogue.")
+    return "\n\n".join(sections) + "\n"
+
+
 @dataclass(frozen=True)
 class SavedSession:
     session_id: str
@@ -252,22 +273,11 @@ class SavedSession:
         return [i for i in range(start, len(self.messages)) if self.messages[i]["role"] == "user"]
 
     def retained_dialogue(self) -> Iterator[tuple[str, str]]:
-        start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
-        for i in range(start, len(self.messages)):
-            message = self.messages[i]
-            role = message["role"]
-            content = message.get("content")
-            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                yield role, content
+        yield from _retained_dialogue(self.messages)
 
     def to_markdown(self) -> str:
         """Export retained dialogue without including structured tool data."""
-        sections = [f"# Session {self.session_id}"]
-        for role, content in self.retained_dialogue():
-            sections.append(f"## {role.capitalize()}\n\n{content}")
-        if len(sections) == 1:
-            sections.append("No retained dialogue.")
-        return "\n\n".join(sections) + "\n"
+        return dialogue_markdown(self.messages, self.session_id)
 
     def to_export_dict(self) -> dict:
         """Machine-readable retained dialogue without structured tool data."""
