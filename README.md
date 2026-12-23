@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.4k-line engine inside 6,188 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,339 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,487 engine / 6,188 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,487 engine / 6,339 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,487 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,188 physical lines, 5,316 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,487 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,339 physical lines, 5,450 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -76,6 +76,8 @@ On a 400 that names `temperature`, CoreCoder retries without it so the provider 
 
 For a provider-side outage, set an ordered fallback chain such as `CORECODER_FALLBACK_MODELS=gpt-5.4-mini,deepseek-chat`. Models after the first must use the same configured provider; LiteLLM accepts its usual cross-provider model strings. CoreCoder switches only after create-time transient retries are exhausted. It never hides a 400 by switching models, and never replays a stream that already started through another model. The CLI names the selected fallback on stderr. Token cost is charged against the model that actually served each response.
 
+To keep those provider choices across launches without putting them in every shell profile, run `corecoder --save-provider --model deepseek-chat --base-url https://api.deepseek.com --provider openai`. This writes only the model, base URL and backend to `~/.corecoder/config.json`. Explicit CLI flags still win, then environment variables, then the saved defaults. Use `--clear-provider` to remove the file, and `--doctor` to inspect the effective values. API keys are never written; URLs containing credentials, a query or a fragment are rejected instead of being persisted.
+
 To stop new model calls at a local estimated-spend ceiling, set `CORECODER_MAX_COST_USD=0.25`. CoreCoder checks reported usage before every request and serializes calls sharing one LLM while the budget is enabled. A response already in flight may cross the ceiling, but the next call raises `BudgetExceededError`. If recorded usage has no price, later calls stop until `~/.corecoder/pricing.json` supplies it. This is a local estimate, not a provider invoice or a pre-request cost reservation; zero blocks the first call.
 
 Kimi, Qwen and the like are the same two variables; for providers that don't even offer an OpenAI-compatible endpoint, the optional LiteLLM backend (`pip install "corecoder[litellm]"`) routes to a hundred-plus of them. The third essay goes into this in detail. Thinking models are first-class too: deepseek-reasoner, kimi-k3 and friends stream their chain-of-thought, and CoreCoder shows it dimmed as it works. Plain answers keep reasoning out of the conversation history, while Kimi and DeepSeek tool-call turns carry `reasoning_content` into the next request as their thinking protocols require. The key can be `export`ed directly or dropped into a `.env` at the project root, which is loaded on startup. Then:
@@ -105,8 +107,8 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       1278 lines
-├── config.py       env-var config                          83 lines
+├── cli.py          REPL + slash commands + one-shot       1319 lines
+├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
 ├── checkpoints.py  /undo snapshot and restore              149 lines

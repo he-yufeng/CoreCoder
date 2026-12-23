@@ -387,6 +387,41 @@ def main():
         )
         assert "Removed pricing override for wheel-custom" in remove_price.stdout
         assert json.loads(pricing_file.read_text(encoding="utf-8")) == {}
+        provider_file = Path(work) / ".corecoder" / "config.json"
+        provider_env = env.copy()
+        for key in ("CORECODER_MODEL", "CORECODER_BASE_URL", "OPENAI_BASE_URL", "CORECODER_PROVIDER"):
+            provider_env.pop(key, None)
+        provider_env["OPENAI_API_KEY"] = "wheel-provider-secret"
+        save_provider = subprocess.run(
+            [cli, "--save-provider", "--model", "wheel-saved-model", "--base-url", "https://saved.example/v1", "--provider", "openai"],
+            cwd=work, env=provider_env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Saved provider defaults" in save_provider.stdout and not save_provider.stderr
+        provider_bytes = provider_file.read_bytes()
+        assert b"wheel-provider-secret" not in provider_bytes and b"api_key" not in provider_bytes
+        assert json.loads(provider_bytes) == {
+            "model": "wheel-saved-model", "base_url": "https://saved.example/v1", "provider": "openai",
+        }
+        saved_doctor = subprocess.run(
+            [cli, "--doctor", "--json"], cwd=work, env=provider_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        saved_config = json.loads(saved_doctor.stdout)["config"]
+        assert saved_config["model"] == "wheel-saved-model"
+        assert saved_config["base_url"] == "https://saved.example/v1"
+        assert saved_config["provider"] == "openai"
+        provider_env["CORECODER_MODEL"] = "environment-model"
+        override_doctor = subprocess.run(
+            [cli, "--doctor", "--json"], cwd=work, env=provider_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(override_doctor.stdout)["config"]["model"] == "environment-model"
+        assert provider_file.read_bytes() == provider_bytes
+        clear_provider = subprocess.run(
+            [cli, "--clear-provider"], cwd=work, env=provider_env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Removed saved provider defaults" in clear_provider.stdout and not provider_file.exists()
         pinned_fixture = sessions / "pinned-session.json"
         pinned_fixture.write_text(json.dumps({"model": "fixture-model", "messages": []}), encoding="utf-8")
         pin = subprocess.run([cli, "--pin-session", "pinned-session"], cwd=work, env=env,

@@ -3,6 +3,7 @@
 import pytest
 
 from corecoder import Config, checkpoints, cli
+from corecoder import config as config_module
 from corecoder import llm as llm_module
 from corecoder.tools import ALL_TOOLS
 
@@ -14,6 +15,12 @@ def _checkpoints_isolated(tmp_path, monkeypatch):
     checkpoints.clear()
     yield
     checkpoints.clear()
+
+
+@pytest.fixture(autouse=True)
+def _provider_config_isolated(tmp_path, monkeypatch):
+    """Tests never read or overwrite the real saved provider defaults."""
+    monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / ".corecoder" / "config.json", raising=False)
 
 
 @pytest.fixture(autouse=True)
