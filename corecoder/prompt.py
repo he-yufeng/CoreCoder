@@ -14,7 +14,7 @@ task, present the plan as a numbered list and stop. Do not execute any of it
 until the user approves."""
 
 
-def system_prompt(tools, project_instructions: str | None = None) -> str:
+def system_prompt(tools, project_instructions: str | None = None, repo_map: str | None = None) -> str:
     if project_instructions is None:
         project_instructions = load_project_instructions()
     cwd = os.getcwd()
@@ -50,5 +50,14 @@ You help with software engineering: writing code, fixing bugs, refactoring, expl
             "These instructions come from CORECODER.md at the root of the working directory. "
             "Follow them for work in this project:\n\n"
             f"{body}\n"
+        )
+    map_body = repo_map.strip() if repo_map else ""
+    if map_body:
+        prompt += (
+            "\n# Repository map\n"
+            "A bounded static map of the working directory was built before this session. "
+            "It lists file paths, line counts and top-level Python definitions only; "
+            "read files before editing.\n\n"
+            f"{map_body}\n"
         )
     return prompt

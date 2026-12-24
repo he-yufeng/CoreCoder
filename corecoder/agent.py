@@ -32,6 +32,7 @@ class Agent:
         permission=None,
         hooks=None,
         project_instructions: str | None = None,
+        repo_map: str | None = None,
     ):
         self.llm = llm
         self.tools = tools if tools is not None else ALL_TOOLS
@@ -41,7 +42,7 @@ class Agent:
         self.messages: list[dict] = []
         self.context = ContextManager(max_tokens=max_context_tokens)
         self.max_rounds = max_rounds
-        self._system = system_prompt(self.tools, project_instructions=project_instructions)
+        self._system = system_prompt(self.tools, project_instructions=project_instructions, repo_map=repo_map)
         self.plan_mode = False  # toggled by /plan; while on, mutating tools are refused
         # finish_reason of the model reply that ended the last chat() turn
         # ("length" means the answer was cut off at max_tokens)

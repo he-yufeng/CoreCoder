@@ -30,6 +30,7 @@ from .pricing import (
     remove_override,
     set_override,
 )
+from .repomap import build_repo_map
 from .session import (
     SavedSession,
     SessionUsage,
@@ -83,6 +84,7 @@ def _parse_args():
         help="With -p, approve only this tool without prompting; repeat for multiple tools",
     )
     p.add_argument("--demo", action="store_true", help="Run the offline scripted demo (no API key needed)")
+    p.add_argument("--repo-map", action="store_true", help="Add a bounded repository file and Python symbol map to the system prompt")
     p.add_argument("-r", "--resume", metavar="ID", help="Resume a saved session")
     sessions = p.add_mutually_exclusive_group()
     sessions.add_argument(
@@ -950,6 +952,7 @@ def main():
         permission = Permission(allowed_tools=args.allow_tool)
     else:
         permission = Permission(ask=_ask_permission, persist_path=DEFAULT_STORE)
+    repo_map = build_repo_map() if args.repo_map else None
     try:
         agent = Agent(
             llm=llm,
@@ -958,6 +961,7 @@ def main():
             permission=permission,
             hooks=load_hooks(),
             project_instructions=project_instructions,
+            repo_map=repo_map,
         )
     except Exception as exc:
         if json_output:

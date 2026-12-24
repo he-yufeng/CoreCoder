@@ -39,6 +39,7 @@ def main():
         assert "corecoder" in help_result.stdout.lower()
         assert "--allow-tool" in help_result.stdout
         assert "--json" in help_result.stdout
+        assert "--repo-map" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -87,6 +88,14 @@ def main():
         from corecoder.cli import _run_once as installed_run_once
         from corecoder.demo import ScriptedLLM
         from corecoder.llm import LLMResponse
+        from corecoder.repomap import build_repo_map as installed_repo_map
+
+        map_dir = Path(work) / "mapdemo"
+        map_dir.mkdir()
+        (map_dir / "demo.py").write_text("class Demo:\n    pass\n\ndef run():\n    return Demo()\n", encoding="utf-8")
+        repo_map = installed_repo_map(map_dir)
+        repo_map_ok = "demo.py" in repo_map and "class Demo@1" in repo_map and "def run@4" in repo_map
+        assert repo_map_ok, repo_map
 
         oneshot_agent = InstalledAgent(
             llm=ScriptedLLM([LLMResponse(content="hello", finish_reason="stop")], model="scripted-demo")
@@ -785,6 +794,7 @@ def main():
                       "oneshotJsonNoKeyExit": oneshot_no_key.returncode,
                       "oneshotJsonParseErrorExit": oneshot_parse_error.returncode,
                       "oneshotJsonOk": oneshot_payload["ok"],
+                      "repoMapOk": repo_map_ok,
                       "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
