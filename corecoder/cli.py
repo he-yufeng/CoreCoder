@@ -124,7 +124,7 @@ def _parse_args():
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
+    p.add_argument("--json", action="store_true", help="Print JSON with --prompt, --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
@@ -157,8 +157,8 @@ def _parse_args():
         p.error("--pinned requires --list-sessions")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
+    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing or --prompt")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -561,6 +561,7 @@ def _undo_pending_checkpoints(steps: int) -> bool:
 
 def main():
     args = _parse_args()
+    json_output = bool(args.json and args.prompt is not None)
 
     if args.save_provider:
         try:
@@ -856,13 +857,29 @@ def main():
     if args.continue_session:
         session_id = latest_session_id(cwd=Path.cwd() if args.here else None)
         if session_id is None:
+            if json_output:
+                print(json.dumps(_one_shot_error_payload(args.prompt, "No saved sessions found."), ensure_ascii=False))
+                raise SystemExit(1)
             where = " in this directory" if args.here else ""
             err_console.print(f"No saved sessions found{where}.", style="red", markup=False)
             raise SystemExit(1)
-    saved = _require_saved_session(session_id) if session_id is not None else None
+    if session_id is not None and json_output:
+        try:
+            saved = read_session(session_id)
+        except (OSError, ValueError):
+            print(json.dumps(
+                _one_shot_error_payload(args.prompt, f"Session '{session_id}': not found or unreadable."),
+                ensure_ascii=False,
+            ))
+            raise SystemExit(1) from None
+    else:
+        saved = _require_saved_session(session_id) if session_id is not None else None
     try:
         config = Config.from_env()
     except ProviderConfigError as exc:
+        if json_output:
+            print(json.dumps(_one_shot_error_payload(args.prompt, str(exc)), ensure_ascii=False))
+            raise SystemExit(1) from None
         err_console.print(str(exc), style="red", markup=False)
         raise SystemExit(1) from None
 
@@ -878,9 +895,26 @@ def main():
     if args.api_key:
         config.api_key = args.api_key
 
-    project_instructions = _project_instructions_or_exit()
+    if json_output:
+        try:
+            project_instructions = load_project_instructions() or ""
+        except ProjectInstructionsError as exc:
+            print(json.dumps(
+                _one_shot_error_payload(args.prompt, f"Project instructions error: {exc}", model=config.model),
+                ensure_ascii=False,
+            ))
+            raise SystemExit(1) from None
+    else:
+        project_instructions = _project_instructions_or_exit()
 
     if not config.api_key:
+        if json_output:
+            print(json.dumps(_one_shot_error_payload(
+                args.prompt,
+                "No API key found. Set one of: OPENAI_API_KEY, DEEPSEEK_API_KEY, or CORECODER_API_KEY.",
+                model=config.model,
+            ), ensure_ascii=False))
+            raise SystemExit(1)
         console.print("[red bold]No API key found.[/]")
         console.print(
             "Set one of: OPENAI_API_KEY, DEEPSEEK_API_KEY, or CORECODER_API_KEY\n"
@@ -916,22 +950,38 @@ def main():
         permission = Permission(allowed_tools=args.allow_tool)
     else:
         permission = Permission(ask=_ask_permission, persist_path=DEFAULT_STORE)
-    agent = Agent(
-        llm=llm,
-        tools=[*ALL_TOOLS, *load_mcp_tools()],
-        max_context_tokens=config.max_context_tokens,
-        permission=permission,
-        hooks=load_hooks(),
-        project_instructions=project_instructions,
-    )
+    try:
+        agent = Agent(
+            llm=llm,
+            tools=[*ALL_TOOLS, *load_mcp_tools()],
+            max_context_tokens=config.max_context_tokens,
+            permission=permission,
+            hooks=load_hooks(),
+            project_instructions=project_instructions,
+        )
+    except Exception as exc:
+        if json_output:
+            print(json.dumps(
+                _one_shot_error_payload(args.prompt, str(exc), model=config.model),
+                ensure_ascii=False,
+            ))
+            raise SystemExit(1) from None
+        raise
 
     if saved is not None:
         agent.messages = saved.messages
-        console.print(f"Resumed session: {saved.session_id} (model: {config.model})", style="green", markup=False)
+        resume_line = f"Resumed session: {saved.session_id} (model: {config.model})"
+        if json_output:
+            err_console.print(resume_line, markup=False)
+        else:
+            console.print(resume_line, style="green", markup=False)
 
     # one-shot mode
     if args.prompt is not None:
-        _run_once(agent, args.prompt)
+        if json_output:
+            _run_once(agent, args.prompt, json_output=True)
+        else:
+            _run_once(agent, args.prompt)
         return
 
     # interactive REPL
@@ -955,21 +1005,77 @@ def _ask_permission(tool_name: str, arguments: dict) -> str:
     return "deny"
 
 
-def _run_once(agent: Agent, prompt: str):
+def _one_shot_error_payload(prompt: str, error: str, *, model: str | None = None) -> dict:
+    return {
+        "ok": False,
+        "prompt": prompt,
+        "text": "",
+        "model": model,
+        "finish_reason": None,
+        "error": error,
+        "usage": None,
+        "tool_calls": [],
+    }
+
+
+def _one_shot_payload(
+    agent: Agent, prompt: str, text: str, *, error: str | None = None,
+    tool_calls: list[dict] | None = None,
+) -> dict:
+    return {
+        "ok": error is None,
+        "prompt": prompt,
+        "text": text,
+        "model": getattr(agent.llm, "model", None),
+        "finish_reason": getattr(agent, "last_finish_reason", None),
+        "error": error,
+        "usage": _usage_payload(usage_snapshot(agent.llm)),
+        "tool_calls": list(tool_calls or []),
+    }
+
+
+def _run_once(agent: Agent, prompt: str, *, json_output: bool = False):
     """Non-interactive: run one prompt and exit."""
     perm = agent.permission
-    if perm is not None and perm.ask is None and not perm.allow_all:
+    if not json_output and perm is not None and perm.ask is None and not perm.allow_all:
         console.print("[dim]one-shot mode: mutating tools are refused unless granted by --allow-tool or --yes[/dim]")
+
+    tool_calls: list[dict] = []
 
     def on_token(tok):
         print(tok, end="", flush=True)
 
     def on_tool(name, kwargs):
-        console.print(f"\n[dim]> {name}({_brief(kwargs)})[/dim]")
+        tool_calls.append({"name": name, "arguments": kwargs})
+        if not json_output:
+            console.print(f"\n[dim]> {name}({_brief(kwargs)})[/dim]")
 
     def on_reasoning(tok):
         # thinking goes to stderr so piped stdout stays the plain answer
-        err_console.print(f"[dim]{tok}[/dim]", end="")
+        if not json_output:
+            err_console.print(f"[dim]{tok}[/dim]", end="")
+
+    if json_output:
+        try:
+            text = agent.chat(prompt, on_tool=on_tool)
+        except KeyboardInterrupt:
+            print(json.dumps(_one_shot_payload(
+                agent, prompt, "", error="Interrupted.", tool_calls=tool_calls,
+            ), ensure_ascii=False))
+            sys.exit(130)
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps(_one_shot_payload(
+                agent, prompt, "", error=str(e), tool_calls=tool_calls,
+            ), ensure_ascii=False))
+            sys.exit(1)
+        truncated = getattr(agent, "last_finish_reason", None) == "length"
+        error = "the reply hit the max_tokens limit and is incomplete." if truncated else None
+        print(json.dumps(_one_shot_payload(
+            agent, prompt, text or "", error=error, tool_calls=tool_calls,
+        ), ensure_ascii=False))
+        if truncated:
+            sys.exit(1)
+        return
 
     try:
         agent.chat(prompt, on_token=on_token, on_tool=on_tool, on_reasoning=on_reasoning)

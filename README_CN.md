@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2487 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6350 行、净 5461 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2487 行。连最外层的 CLI、配置、打包一起算，整个包 30 个文件、物理 6456 行、净 5561 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -87,7 +87,10 @@ Kimi、Qwen 这些同样是改这两个变量；连 OpenAI 兼容接口都不给
 ```bash
 corecoder                                  # 交互式 REPL
 corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完就退
+corecoder -p "总结这个仓库" --yes --json       # 一次性模式，输出 JSON 结果对象
 ```
+
+写脚本时给一次性运行加上 `--json`。stdout 只输出一个 JSON 对象，包含 `ok`、`prompt`、`text`、`model`、`finish_reason`、`error`、`usage`（token 总数、估算费用与按模型计数）和 `tool_calls`（按调用顺序的 name 与 arguments）。运行错误、缺 key 和因 `length` 截断的回复同样返回该对象（`ok: false`）并以非零退出，`--yes` 与 `--allow-tool` 照常配合使用。
 
 ## 读懂它：代码地图
 
@@ -108,7 +111,7 @@ corecoder/
 ├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1330 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1436 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── checkpoints.py  /undo 快照与回滚                     149 行

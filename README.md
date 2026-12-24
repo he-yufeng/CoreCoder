@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.4k-line engine inside 6,350 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,456 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,487 engine / 6,350 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,487 engine / 6,456 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,487 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,350 physical lines, 5,461 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,487 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,456 physical lines, 5,561 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -87,7 +87,10 @@ Smoke-tested end to end (read the file, edit it, run it, report back) against De
 ```bash
 corecoder                                             # interactive REPL
 corecoder -p "add error handling to parse_config()"   # one-shot mode, exits when done
+corecoder -p "summarize this repo" --yes --json       # one-shot with a JSON result object
 ```
+
+For scripts, add `--json` to a one-shot run. stdout carries exactly one JSON object with `ok`, `prompt`, `text`, `model`, `finish_reason`, `error`, `usage` (token totals, estimated cost and per-model counts) and `tool_calls` (name and arguments in call order). Run errors, missing keys and truncated replies still return the object with `ok: false` and exit nonzero, and `--yes` or `--allow-tool` work with it unchanged.
 
 ## Read it: the code map
 
@@ -107,7 +110,7 @@ corecoder/
 ├── prompt.py       system prompt                           54 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       1319 lines
+├── cli.py          REPL + slash commands + one-shot       1436 lines
 ├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines

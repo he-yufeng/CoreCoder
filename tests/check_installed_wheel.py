@@ -1,7 +1,9 @@
 """Run after installing the built wheel, not an editable checkout."""
 
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -36,6 +38,7 @@ def main():
         help_result = subprocess.run([cli, "--help"], cwd=work, capture_output=True, text=True, check=True)
         assert "corecoder" in help_result.stdout.lower()
         assert "--allow-tool" in help_result.stdout
+        assert "--json" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -54,6 +57,23 @@ def main():
             capture_output=True, text=True, check=False, timeout=20,
         )
         assert scoped_missing.returncode == 2 and "--allow-tool requires --prompt" in scoped_missing.stderr
+        oneshot_no_key = subprocess.run(
+            [cli, "-p", "hi", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert oneshot_no_key.returncode == 1 and not oneshot_no_key.stderr, oneshot_no_key
+        missing_key_payload = json.loads(oneshot_no_key.stdout)
+        assert missing_key_payload["ok"] is False
+        assert missing_key_payload["prompt"] == "hi"
+        assert "No API key found" in missing_key_payload["error"]
+        assert missing_key_payload["tool_calls"] == [] and missing_key_payload["usage"] is None
+        oneshot_parse_error = subprocess.run(
+            [cli, "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert oneshot_parse_error.returncode == 2
+        assert "--json requires --list-sessions" in oneshot_parse_error.stderr
+        assert "--prompt" in oneshot_parse_error.stderr
         from corecoder.permissions import Permission
 
         malformed_store = Path(work) / "malformed-permissions.json"
@@ -64,8 +84,23 @@ def main():
         assert permission.check("bash", {}) is None
         assert "non-interactive" in permission.check("edit_file", {})
         from corecoder.agent import Agent as InstalledAgent
+        from corecoder.cli import _run_once as installed_run_once
         from corecoder.demo import ScriptedLLM
         from corecoder.llm import LLMResponse
+
+        oneshot_agent = InstalledAgent(
+            llm=ScriptedLLM([LLMResponse(content="hello", finish_reason="stop")], model="scripted-demo")
+        )
+        oneshot_out = io.StringIO()
+        with contextlib.redirect_stdout(oneshot_out):
+            installed_run_once(oneshot_agent, "say hi", json_output=True)
+        oneshot_payload = json.loads(oneshot_out.getvalue())
+        assert oneshot_payload["ok"] is True and oneshot_payload["text"] == "hello"
+        assert oneshot_payload["model"] == "scripted-demo"
+        assert oneshot_payload["finish_reason"] == "stop" and oneshot_payload["tool_calls"] == []
+        assert set(oneshot_payload["usage"]) == {
+            "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost_usd", "models",
+        }
 
         truncated = InstalledAgent(
             llm=ScriptedLLM([LLMResponse(content="part", finish_reason="length")]),
@@ -747,6 +782,9 @@ def main():
                       "packageRoot": str(package), "matchingPythonFiles": len(sources),
                       "consoleExit": help_result.returncode, "scopedConflictExit": scoped_conflict.returncode,
                       "scopedMissingExit": scoped_missing.returncode,
+                      "oneshotJsonNoKeyExit": oneshot_no_key.returncode,
+                      "oneshotJsonParseErrorExit": oneshot_parse_error.returncode,
+                      "oneshotJsonOk": oneshot_payload["ok"],
                       "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
