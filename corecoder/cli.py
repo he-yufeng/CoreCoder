@@ -75,6 +75,13 @@ def _parse_args():
     p.add_argument("--api-key", help="API key (default: $OPENAI_API_KEY)")
     p.add_argument("-p", "--prompt", help="One-shot prompt (non-interactive mode)")
     p.add_argument("--yes", action="store_true", help="Auto-approve every tool call (for scripts and CI)")
+    p.add_argument(
+        "--allow-tool",
+        action="append",
+        default=[],
+        metavar="TOOL",
+        help="With -p, approve only this tool without prompting; repeat for multiple tools",
+    )
     p.add_argument("--demo", action="store_true", help="Run the offline scripted demo (no API key needed)")
     p.add_argument("-r", "--resume", metavar="ID", help="Resume a saved session")
     sessions = p.add_mutually_exclusive_group()
@@ -128,6 +135,10 @@ def _parse_args():
     p.add_argument("--usage", action="store_true", help="With --inspect-session, show recorded token usage and estimated cost offline")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
+    if args.allow_tool and args.prompt is None:
+        p.error("--allow-tool requires --prompt")
+    if args.allow_tool and args.yes:
+        p.error("--allow-tool cannot be combined with --yes")
     if (args.rename_session is None) != (args.title is None):
         p.error("--rename-session and --title must be used together")
     if args.context and args.inspect_session is None:
@@ -901,8 +912,8 @@ def main():
     # consent layer: ask in the REPL, refuse in one-shot mode, --yes skips it
     if args.yes:
         permission = Permission(allow_all=True)
-    elif args.prompt:
-        permission = Permission()
+    elif args.prompt is not None:
+        permission = Permission(allowed_tools=args.allow_tool)
     else:
         permission = Permission(ask=_ask_permission, persist_path=DEFAULT_STORE)
     agent = Agent(
@@ -919,7 +930,7 @@ def main():
         console.print(f"Resumed session: {saved.session_id} (model: {config.model})", style="green", markup=False)
 
     # one-shot mode
-    if args.prompt:
+    if args.prompt is not None:
         _run_once(agent, args.prompt)
         return
 
@@ -948,7 +959,7 @@ def _run_once(agent: Agent, prompt: str):
     """Non-interactive: run one prompt and exit."""
     perm = agent.permission
     if perm is not None and perm.ask is None and not perm.allow_all:
-        console.print("[dim]one-shot mode: mutating tools are refused unless you pass --yes[/dim]")
+        console.print("[dim]one-shot mode: mutating tools are refused unless granted by --allow-tool or --yes[/dim]")
 
     def on_token(tok):
         print(tok, end="", flush=True)
