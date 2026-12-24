@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.4k-line engine inside 6,456 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,655 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2487_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-2488_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,487 engine / 6,456 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,488 engine / 6,655 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,487 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 30 files: 6,456 physical lines, 5,561 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,488 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 31 files: 6,655 physical lines, 5,739 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -88,9 +88,12 @@ Smoke-tested end to end (read the file, edit it, run it, report back) against De
 corecoder                                             # interactive REPL
 corecoder -p "add error handling to parse_config()"   # one-shot mode, exits when done
 corecoder -p "summarize this repo" --yes --json       # one-shot with a JSON result object
+corecoder -p "find the retry path" --repo-map         # add a bounded file and symbol map to the prompt
 ```
 
 For scripts, add `--json` to a one-shot run. stdout carries exactly one JSON object with `ok`, `prompt`, `text`, `model`, `finish_reason`, `error`, `usage` (token totals, estimated cost and per-model counts) and `tool_calls` (name and arguments in call order). Run errors, missing keys and truncated replies still return the object with `ok: false` and exit nonzero, and `--yes` or `--allow-tool` work with it unchanged.
+
+For larger repositories, `--repo-map` builds a bounded static map of the launch directory before the first model call and adds it to the system prompt: relative paths with line counts, plus top-level classes and functions with line numbers for Python files. It reads no file bodies, skips common build and vendor directories, lockfiles, binary files, oversized files and sensitive names such as `.env` or keys, respects `.gitignore` when git is available, and caps the map at 120 files and 6,000 characters. The list is orientation, not a retrieval index: the agent still reads files before editing. `--repo-map` works in the REPL, in one-shot mode and with `--resume`.
 
 ## Read it: the code map
 
@@ -98,7 +101,7 @@ Laid out flat, the whole project is this big. Skim it before you clone and you'l
 
 ```
 corecoder/
-├── agent.py        agent loop + parallel tool exec       265 lines   ← start here
+├── agent.py        agent loop + parallel tool exec       266 lines   ← start here
 ├── llm.py          streaming client + retry + cost + budget 483 lines
 ├── context.py      context compaction and usage estimate  288 lines
 ├── session.py      save / resume / fork / export / backup / restore / title / pin / delete  993 lines
@@ -107,10 +110,11 @@ corecoder/
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
 ├── mcp.py          MCP tools, resources, prompt templates  434 lines
 ├── mcp_http.py     remote Streamable HTTP transport       229 lines
-├── prompt.py       system prompt                           54 lines
+├── prompt.py       system prompt                           63 lines
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
-├── cli.py          REPL + slash commands + one-shot       1436 lines
+├── repomap.py      bounded file and symbol map for --repo-map 185 lines
+├── cli.py          REPL + slash commands + one-shot       1440 lines
 ├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
@@ -207,7 +211,7 @@ Once you understand it, the natural next step is to fork. Getting started doesn'
 
 - **Swap in a model you actually use.** It's the two env vars from above; `llm.py` (483 lines) is the entry point for all provider adaptation.
 - **Add a tool of your own.** Write a new file against the tool base class in `tools/base.py` (32 lines): run tests, fetch a page, call an LSP, whatever. The end of the second essay walks you through your first one by hand.
-- **Rewrite the system prompt.** `prompt.py` is all of 54 lines; change one line and you'll watch the agent's temperament shift. It's the cheapest "change one thing, see a result" in the whole project.
+- **Rewrite the system prompt.** `prompt.py` is all of 63 lines; change one line and you'll watch the agent's temperament shift. It's the cheapest "change one thing, see a result" in the whole project.
 - **Import it as a library.** The top level exports `Agent`, `LLM`, and `Config`, ready to embed in your own program:
 
 ```python
@@ -222,7 +226,7 @@ Going deeper, the directions are out in the open too. None of the following is i
 - **The dangerous-command blocking in bash is just a regex blacklist.** It guards against slips, not a security sandbox. Facing untrusted input means reaching for seccomp or container isolation. This is the hardest of the four; it goes all the way down to the syscall and isolation layer.
 - **Budget checks stay in the provider layer.** `CORECODER_MAX_COST_USD` stops later calls using reported usage. Exact provider invoices and pre-request cost reservations remain outside this local estimate; the agent loop still carries no pricing policy.
 - **Agent teams join before returning.** Named workers already run concurrently with isolated contexts and optional read-only research presets; asynchronous background jobs, streaming progress and additional tool presets remain open extension points rather than another orchestration layer to add by default.
-- **No RAG or resource subscriptions.** MCP text references and prompt templates are fetched on demand; CoreCoder does not build a retrieval index or run a background synchronization loop. Retrieval-based code location for big repos is still open.
+- **No RAG or resource subscriptions.** MCP text references and prompt templates are fetched on demand; CoreCoder does not build a retrieval index or run a background synchronization loop. `--repo-map` adds a bounded static file and symbol map for orientation, but retrieval-based code location for big repos is still open.
 
 The README only points; the seventh essay picks up the code details for each. Pick one and start; that's the whole reason the core is kept this small.
 
