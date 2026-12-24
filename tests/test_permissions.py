@@ -231,3 +231,84 @@ def test_ask_prompt_eof_denies(monkeypatch):
 
     monkeypatch.setattr(cli, "pt_prompt", eof)
     assert cli._ask_permission("bash", {}) == "deny"
+
+
+def test_scoped_grants_only_allow_selected_tools_without_callback(tmp_path):
+    marker = tmp_path / "touched"
+    target = tmp_path / "allowed.txt"
+    calls = [
+        ToolCall(id="c1", name="bash", arguments={"command": f"touch {marker}"}),
+        _write_call("c2", target),
+    ]
+    agent = Agent(
+        llm=ScriptedLLM([LLMResponse(tool_calls=calls), LLMResponse(content="done")]),
+        tools=[get_tool("bash"), WriteFileTool()],
+        permission=Permission(allowed_tools={"write_file"}),
+    )
+
+    assert agent.chat("go") == "done"
+    assert not marker.exists()
+    assert target.exists()
+    results = {m["tool_call_id"]: m["content"] for m in agent.messages if m.get("role") == "tool"}
+    assert "non-interactive" in results["c1"]
+    assert results["c2"].startswith("Wrote")
+
+
+def test_scoped_grants_do_not_change_the_persistent_store(tmp_path):
+    store = tmp_path / "permissions.json"
+    store.write_text('{"always": ["bash"]}', encoding="utf-8")
+
+    permission = Permission(allowed_tools={"write_file"}, persist_path=store)
+
+    assert permission.check("write_file", {}) is None
+    assert permission.check("edit_file", {}) is not None
+    assert store.read_text(encoding="utf-8") == '{"always": ["bash"]}'
+
+
+def test_allow_tool_flag_parses_repeated_scopes(monkeypatch):
+    from corecoder.cli import _parse_args
+
+    monkeypatch.setattr("sys.argv", [
+        "corecoder", "-p", "write one file", "--allow-tool", "write_file", "--allow-tool", "read_file",
+    ])
+
+    assert _parse_args().allow_tool == ["write_file", "read_file"]
+
+
+def test_allow_tool_requires_one_shot_and_excludes_yes(monkeypatch, capsys):
+    import pytest
+
+    from corecoder.cli import _parse_args
+
+    cases = (
+        (["corecoder", "--allow-tool", "write_file"], "--allow-tool requires --prompt"),
+        (["corecoder", "-p", "go", "--yes", "--allow-tool", "write_file"], "--allow-tool cannot be combined with --yes"),
+    )
+    for argv, message in cases:
+        monkeypatch.setattr("sys.argv", argv)
+        with pytest.raises(SystemExit) as exc:
+            _parse_args()
+        assert exc.value.code == 2
+        assert message in capsys.readouterr().err
+
+
+def test_empty_prompt_with_allow_tool_uses_one_shot_wiring(monkeypatch):
+    from corecoder import cli
+    from corecoder.config import Config
+
+    seen = {}
+    monkeypatch.setattr("sys.argv", ["corecoder", "-p", "", "--allow-tool", "write_file"])
+    monkeypatch.setattr(Config, "from_env", classmethod(lambda cls: Config(api_key="test")))
+    monkeypatch.setattr(cli, "LLM", lambda **kwargs: ScriptedLLM([LLMResponse(content="done")]))
+    monkeypatch.setattr(cli, "load_mcp_tools", list)
+    monkeypatch.setattr(cli, "load_hooks", lambda: None)
+    monkeypatch.setattr(cli, "_project_instructions_or_exit", lambda: None)
+    monkeypatch.setattr(cli, "_run_once", lambda agent, prompt: seen.update(agent=agent, prompt=prompt))
+    monkeypatch.setattr(cli, "_repl", lambda *args: seen.update(repl=True))
+
+    cli.main()
+
+    assert seen.get("repl") is None
+    assert seen["prompt"] == ""
+    assert seen["agent"].permission.check("write_file", {}) is None
+    assert "non-interactive" in seen["agent"].permission.check("bash", {})

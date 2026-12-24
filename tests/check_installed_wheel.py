@@ -35,10 +35,25 @@ def main():
         assert cli, "installed console entry point is missing"
         help_result = subprocess.run([cli, "--help"], cwd=work, capture_output=True, text=True, check=True)
         assert "corecoder" in help_result.stdout.lower()
+        assert "--allow-tool" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
         env.update(HOME=work, USERPROFILE=work)
+        from corecoder.permissions import Permission as InstalledPermission
+        scoped = InstalledPermission(allowed_tools={"write_file"})
+        assert scoped.check("write_file", {}) is None
+        assert "non-interactive" in scoped.check("bash", {})
+        scoped_conflict = subprocess.run(
+            [cli, "-p", "go", "--yes", "--allow-tool", "write_file"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert scoped_conflict.returncode == 2 and "--allow-tool cannot be combined with --yes" in scoped_conflict.stderr
+        scoped_missing = subprocess.run(
+            [cli, "--allow-tool", "write_file"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert scoped_missing.returncode == 2 and "--allow-tool requires --prompt" in scoped_missing.stderr
         from corecoder.permissions import Permission
 
         malformed_store = Path(work) / "malformed-permissions.json"
@@ -730,7 +745,9 @@ def main():
         assert all(path.is_relative_to(package) for path in loaded.values()), loaded
     print(json.dumps({"version": corecoder.__version__, "wheelSha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
                       "packageRoot": str(package), "matchingPythonFiles": len(sources),
-                      "consoleExit": help_result.returncode, "sessionCatalogExit": catalog.returncode,
+                      "consoleExit": help_result.returncode, "scopedConflictExit": scoped_conflict.returncode,
+                      "scopedMissingExit": scoped_missing.returncode,
+                      "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
                       "sessionRenameExit": renamed.returncode, "sessionTitleCatalogExit": titled_catalog.returncode,
