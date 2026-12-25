@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.4k-line engine inside 6,655 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.4k-line engine inside 6,828 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,488 engine / 6,655 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,488 engine / 6,828 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,488 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 31 files: 6,655 physical lines, 5,739 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,488 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 31 files: 6,828 physical lines, 5,892 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -105,7 +105,7 @@ corecoder/
 ├── llm.py          streaming client + retry + cost + budget 483 lines
 ├── context.py      context compaction and usage estimate  288 lines
 ├── session.py      save / resume / fork / export / backup / restore / title / pin / delete  993 lines
-├── permissions.py  consent for mutating tools              83 lines
+├── permissions.py  consent for mutating tools             173 lines
 ├── hooks.py        Pre/PostToolUse shell hooks             87 lines
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
 ├── mcp.py          MCP tools, resources, prompt templates  434 lines
@@ -114,7 +114,7 @@ corecoder/
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
 ├── repomap.py      bounded file and symbol map for --repo-map 185 lines
-├── cli.py          REPL + slash commands + one-shot       1440 lines
+├── cli.py          REPL + slash commands + one-shot       1523 lines
 ├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
@@ -244,6 +244,8 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /undo            revert the most recent file change
 /undo 3          revert the last three file changes
 /checkpoints     list pending undo checkpoints newest first
+/permissions     list tools saved with always-allow consent
+/revoke TOOL     remove a tool from the saved always-allow list
 /plan            toggle plan mode (read-only, then a plan to approve)
 /save  /sessions update or create the current save / list sessions
 /pin  /unpin     pin or unpin the saved session
@@ -333,6 +335,7 @@ Read-only tools (`read_file`, `glob`, `grep`, `todo_write`) run the moment the m
 - In the REPL you get one prompt per call: allow once, always allow this tool, or deny. "Always" is remembered per tool and persists in `~/.corecoder/permissions.json` across restarts; a sub-agent inherits the same layer, so consent follows the work wherever it happens.
 - In one-shot mode (`-p`) there is nobody to ask, so a mutating call is refused on the spot and the refusal goes back to the model as an ordinary tool result: the loop never hangs on input that can't arrive. Pass `--allow-tool TOOL` one or more times to approve only the named tools for that invocation, without writing them to `permissions.json`; `--allow-tool` needs `-p` and cannot be combined with `--yes`, which remains the blanket approval for scripts and CI.
 - The decision itself is pure logic in `permissions.py`, with the terminal only supplying the prompt callback. You can unit-test consent without a TTY, or reuse the layer in your own embedding.
+- Inspect or revoke saved "always allow" grants without hand-editing JSON: `corecoder --permissions` lists every saved tool and `corecoder --permissions --json` returns `{path, always}`. `corecoder --revoke-tool TOOL` removes one grant and preserves the rest; a missing grant exits 1, and a malformed store is reported and left untouched. Inside the REPL, `/permissions` shows the active saved grants and `/revoke TOOL` removes one from the current session and store. These commands work offline and need no API key.
 
 ## Plan mode
 

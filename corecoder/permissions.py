@@ -14,10 +14,88 @@ the loop survives and the model can route around it.
 """
 
 import json
+import os
+import tempfile
 import threading
 from pathlib import Path
 
 DEFAULT_STORE = Path.home() / ".corecoder" / "permissions.json"
+
+
+class PermissionStoreError(ValueError):
+    """The saved permissions file cannot be read or has an invalid shape."""
+
+
+def permissions_path() -> Path:
+    return DEFAULT_STORE
+
+
+def normalize_tool_name(name: str) -> str:
+    tool = (name or "").strip()
+    if not tool or any(ch.isspace() for ch in tool):
+        raise ValueError("TOOL must be a non-empty name without whitespace")
+    return tool
+
+
+def _load_permissions_file(path: Path) -> dict:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise PermissionStoreError(f"cannot read permissions file {path}: {exc}") from None
+    try:
+        raw = json.loads(text)
+    except ValueError as exc:
+        raise PermissionStoreError(f"permissions file {path} is not valid JSON: {exc}") from None
+    if not isinstance(raw, dict):
+        raise PermissionStoreError(f"permissions file {path} must contain a JSON object")
+    always = raw.get("always", [])
+    if not isinstance(always, list) or any(not isinstance(item, str) or not item for item in always):
+        raise PermissionStoreError(f"permissions file {path} has an invalid always list")
+    return raw
+
+
+def _write_permissions_file(path: Path, raw: dict, always: list[str]) -> None:
+    payload = dict(raw)
+    payload["always"] = sorted(set(always))
+    text = json.dumps(payload, indent=2) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
+        ) as handle:
+            temp_path = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
+
+
+def permissions_payload(path: Path | None = None) -> dict:
+    target = path or permissions_path()
+    raw = _load_permissions_file(target)
+    return {"path": str(target), "always": sorted(set(raw.get("always", [])))}
+
+
+def revoke_permission(tool: str, path: Path | None = None) -> None:
+    name = normalize_tool_name(tool)
+    target = path or permissions_path()
+    raw = _load_permissions_file(target)
+    always = set(raw.get("always", []))
+    if name not in always:
+        raise KeyError(name)
+    always.discard(name)
+    _write_permissions_file(target, raw, sorted(always))
 
 
 class Permission:
@@ -81,3 +159,15 @@ class Permission:
             )
         except OSError:
             pass  # the grant still stands for the rest of this session
+
+    def always_allowed(self) -> list[str]:
+        with self._lock:
+            return sorted(self._always)
+
+    def revoke_tool(self, tool_name: str) -> bool:
+        with self._lock:
+            if tool_name not in self._always:
+                return False
+            self._always.discard(tool_name)
+            self._save()
+            return True
