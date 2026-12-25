@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6655 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.4k 行引擎、整包 6828 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2488 行 / 整包 6655 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2488 行 / 整包 6828 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2488 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 6655 行、净 5739 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2488 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 6828 行、净 5892 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -105,7 +105,7 @@ corecoder/
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   483 行
 ├── context.py      三层上下文压缩与占用估算            288 行
 ├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 删除  993 行
-├── permissions.py  改动类工具的用户授权                83 行
+├── permissions.py  改动类工具的用户授权               173 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
 ├── mcp.py          MCP 工具、文本资源和提示模板         434 行
@@ -115,7 +115,7 @@ corecoder/
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── repomap.py      有界文件与符号地图（--repo-map）      185 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1440 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1523 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── checkpoints.py  /undo 快照与回滚                     149 行
@@ -244,6 +244,8 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /undo            撤销最近一次文件改动
 /undo 3          撤销最近三次文件改动
 /checkpoints     按从新到旧列出待撤销检查点
+/permissions     列出已保存的「一直允许」工具
+/revoke TOOL     从已保存的「一直允许」列表移除一个工具
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
 /save  /sessions 更新当前存档（首次创建）/ 列出会话
 /pin  /unpin     置顶 / 取消置顶当前已保存会话
@@ -333,6 +335,7 @@ corecoder --resume NEW_ID
 - REPL 里每次调用问一次：允许这一次、本工具一直允许、或者拒绝。「一直允许」按工具记下，写进 `~/.corecoder/permissions.json`，重启也有效；子 agent 继承同一层授权，活走到哪，许可跟到哪。
 - 一次性模式（`-p`）没人可问，改动类调用当场被拒，拒绝理由作为普通工具结果回给模型：循环绝不会卡在等一个永远不会来的输入上。可以重复传 `--allow-tool TOOL`，只给本次调用里的指定工具授权，也不写进 `permissions.json`；`--allow-tool` 只能配合 `-p`，不能和 `--yes` 同用，后者仍是脚本和 CI 的一次性全放行。
 - 判断本身是 `permissions.py` 里的纯逻辑，终端只是塞进来一个提问回调。不用 TTY 也能单测授权逻辑，或者直接搬进你自己的嵌入场景。
+- 不用手改 JSON 也能查看或撤销已经保存的「一直允许」：`corecoder --permissions` 列出所有已保存工具，`corecoder --permissions --json` 返回 `{path, always}`；`corecoder --revoke-tool TOOL` 删除一项并保留其余配置，找不到时退出 1，授权文件格式损坏时报告错误且不改动文件。REPL 里 `/permissions` 显示当前会话的已保存授权，`/revoke TOOL` 从会话和存储中移除一项。这些命令完全离线，不需要 API key。
 
 ## 计划模式
 

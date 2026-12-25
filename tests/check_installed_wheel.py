@@ -40,6 +40,8 @@ def main():
         assert "--allow-tool" in help_result.stdout
         assert "--json" in help_result.stdout
         assert "--repo-map" in help_result.stdout
+        assert "--permissions" in help_result.stdout
+        assert "--revoke-tool" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -58,6 +60,30 @@ def main():
             capture_output=True, text=True, check=False, timeout=20,
         )
         assert scoped_missing.returncode == 2 and "--allow-tool requires --prompt" in scoped_missing.stderr
+        permissions_store = Path(work) / ".corecoder" / "permissions.json"
+        permissions_store.parent.mkdir(parents=True, exist_ok=True)
+        permissions_store.write_text(
+            json.dumps({"always": ["bash", "write_file"]}), encoding="utf-8"
+        )
+        listed_permissions = subprocess.run(
+            [cli, "--permissions", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        permissions_payload = json.loads(listed_permissions.stdout)
+        assert Path(permissions_payload["path"]).resolve() == permissions_store.resolve()
+        assert permissions_payload["always"] == ["bash", "write_file"]
+        revoked_permission = subprocess.run(
+            [cli, "--revoke-tool", "write_file"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Revoked saved permission for write_file" in revoked_permission.stdout
+        assert json.loads(permissions_store.read_text(encoding="utf-8")) == {"always": ["bash"]}
+        missing_permission = subprocess.run(
+            [cli, "--revoke-tool", "write_file"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert missing_permission.returncode == 1
+        assert "No saved permission for write_file." in missing_permission.stderr
         oneshot_no_key = subprocess.run(
             [cli, "-p", "hi", "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=False, timeout=20,

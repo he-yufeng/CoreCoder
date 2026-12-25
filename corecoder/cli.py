@@ -21,7 +21,14 @@ from .hooks import load_hooks
 from .instructions import ProjectInstructionsError, load_project_instructions
 from .llm import LLM, LiteLLM, estimate_cost_for_usage
 from .mcp import load_mcp_tools
-from .permissions import DEFAULT_STORE, Permission
+from .permissions import (
+    DEFAULT_STORE,
+    Permission,
+    PermissionStoreError,
+    normalize_tool_name,
+    permissions_payload,
+    revoke_permission,
+)
 from .pricing import (
     PricingFileError,
     normalize_model,
@@ -118,6 +125,8 @@ def _parse_args():
     sessions.add_argument("--remove-price", metavar="MODEL", help="Remove a stored per-model price override offline")
     sessions.add_argument("--save-provider", action="store_true", help="Save non-secret model, base URL and provider defaults offline")
     sessions.add_argument("--clear-provider", action="store_true", help="Remove saved provider defaults offline")
+    sessions.add_argument("--permissions", action="store_true", help="List tools saved with always-allow consent offline")
+    sessions.add_argument("--revoke-tool", metavar="TOOL", help="Remove a tool from the saved always-allow list offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
     p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
     p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
@@ -126,7 +135,7 @@ def _parse_args():
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --prompt, --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor or --pricing")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
@@ -159,8 +168,8 @@ def _parse_args():
         p.error("--pinned requires --list-sessions")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing or --prompt")
+    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -180,6 +189,11 @@ def _parse_args():
             args.remove_price = normalize_model(args.remove_price)
         except ValueError as exc:
             p.error(f"--remove-price: {exc}")
+    if args.revoke_tool is not None:
+        try:
+            args.revoke_tool = normalize_tool_name(args.revoke_tool)
+        except ValueError as exc:
+            p.error(f"--revoke-tool: {exc}")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
     if (
@@ -230,6 +244,8 @@ def _parse_args():
             ("--remove-price", args.remove_price is not None),
             ("--save-provider", args.save_provider),
             ("--clear-provider", args.clear_provider),
+            ("--permissions", args.permissions),
+            ("--revoke-tool", args.revoke_tool is not None),
         ):
             if active:
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
@@ -258,6 +274,14 @@ def _show_pricing(rows: list[dict]) -> None:
             f"  {row['model']}: input ${row['input']:g} output ${row['output']:g}{suffix}",
             markup=False,
         )
+
+
+def _show_permissions(always: list[str]) -> None:
+    if not always:
+        console.print("No tools are always allowed.", style="dim")
+        return
+    for tool in always:
+        console.print(f"  {tool}", markup=False)
 
 
 def _usage_payload(usage: SessionUsage | None) -> dict | None:
@@ -589,6 +613,33 @@ def main():
             err_console.print(str(exc), style="red", markup=False)
             raise SystemExit(1) from None
         console.print("Removed saved provider defaults.", markup=False)
+        return
+
+    if args.permissions:
+        try:
+            payload = permissions_payload(DEFAULT_STORE)
+        except PermissionStoreError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        if args.json:
+            print(json.dumps(payload))
+        else:
+            _show_permissions(payload["always"])
+        return
+
+    if args.revoke_tool is not None:
+        try:
+            revoke_permission(args.revoke_tool, DEFAULT_STORE)
+        except PermissionStoreError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        except KeyError:
+            err_console.print(f"No saved permission for {args.revoke_tool}.", style="red", markup=False)
+            raise SystemExit(1) from None
+        except OSError:
+            err_console.print("Could not update the permissions file.", style="red")
+            raise SystemExit(1) from None
+        console.print(f"Revoked saved permission for {args.revoke_tool}", markup=False)
         return
 
     if args.pricing:
@@ -1244,6 +1295,36 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
         if user_input == "/checkpoints":
             _show_checkpoints()
             continue
+        if user_input == "/permissions":
+            permission = agent.permission
+            if permission is None:
+                console.print("[dim]No permission layer is active in this session.[/dim]")
+            else:
+                if permission.allow_all:
+                    console.print("[dim]All tools are approved for this session (--yes).[/dim]")
+                granted = permission.always_allowed() if hasattr(permission, "always_allowed") else []
+                if granted:
+                    console.print("Always allowed: " + ", ".join(granted), markup=False)
+                else:
+                    console.print("No tools are always allowed.", style="dim")
+                console.print(f"[dim]Stored in {DEFAULT_STORE}[/dim]")
+            continue
+        if user_input == "/revoke" or user_input.startswith("/revoke "):
+            parts = user_input.split()
+            if len(parts) != 2:
+                console.print("[yellow]Usage: /revoke TOOL[/yellow]")
+                continue
+            try:
+                tool_name = normalize_tool_name(parts[1])
+            except ValueError:
+                console.print("[yellow]Usage: /revoke TOOL[/yellow]")
+                continue
+            permission = agent.permission
+            if permission is None or not permission.revoke_tool(tool_name):
+                console.print(f"[yellow]No saved permission for {tool_name}.[/yellow]", markup=False)
+                continue
+            console.print(f"Revoked saved permission for {tool_name}", markup=False)
+            continue
         if user_input == "/export" or user_input.startswith("/export "):
             target = user_input[len("/export"):].strip()
             text = dialogue_markdown(agent.messages, session_id or "")
@@ -1418,6 +1499,8 @@ def _show_help():
         "  /export [FILE] Export the dialogue as Markdown (stdout without FILE)\n"
         "  /checkpoints   List pending undo checkpoints newest first\n"
         "  /undo [N]      Revert the most recent file change, or the last N\n"
+        "  /permissions   List tools saved with always-allow consent\n"
+        "  /revoke TOOL   Remove a tool from the saved always-allow list\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
         "  /pin           Pin the saved session; /unpin removes the pin\n"
