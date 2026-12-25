@@ -42,6 +42,7 @@ from .session import (
     SavedSession,
     SessionUsage,
     UsageReport,
+    add_session_tag,
     apply_usage,
     backup_all_sessions,
     common_message_prefix,
@@ -53,6 +54,7 @@ from .session import (
     latest_session_id,
     list_sessions,
     read_session,
+    remove_session_tag,
     reset_usage,
     restore_all_sessions,
     save_session,
@@ -115,6 +117,8 @@ def _parse_args():
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
     sessions.add_argument("--unpin-session", metavar="ID", help="Remove a saved session's pin")
     sessions.add_argument("--rename-session", metavar="ID", help="Set or clear a saved session's searchable title offline")
+    sessions.add_argument("--tag-session", nargs=2, metavar=("ID", "TAG"), help="Add a tag to a saved session offline")
+    sessions.add_argument("--untag-session", nargs=2, metavar=("ID", "TAG"), help="Remove a tag from a saved session offline")
     sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
     sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
@@ -139,6 +143,7 @@ def _parse_args():
     p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
+    p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("--file-activity", action="store_true", help="With --inspect-session, summarize saved file requests offline")
     p.add_argument("--tool-activity", action="store_true", help="With --inspect-session, summarize saved tool requests offline")
@@ -166,6 +171,12 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
+    if args.tag is not None and args.list_sessions is None:
+        p.error("--tag requires --list-sessions")
+    if args.tag is not None:
+        args.tag = args.tag.strip()
+        if not args.tag or not args.tag.isprintable() or len(args.tag) > 32 or "," in args.tag:
+            p.error("--tag must be a printable tag of at most 32 characters with no commas")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions:
@@ -234,6 +245,8 @@ def _parse_args():
             ("--pin-session", args.pin_session is not None),
             ("--unpin-session", args.unpin_session is not None),
             ("--rename-session", args.rename_session is not None),
+            ("--tag-session", args.tag_session is not None),
+            ("--untag-session", args.untag_session is not None),
             ("--delete-session", args.delete_session is not None),
             ("--list-checkpoints", args.list_checkpoints),
             ("--undo-checkpoints", args.undo_checkpoints is not None),
@@ -252,10 +265,13 @@ def _parse_args():
     return args
 
 
-def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: bool = False, pinned: bool = False):
-    sessions = list_sessions(query, cwd=cwd, search_content=search_content, pinned=pinned)
+def _show_sessions(
+    query: str = "", *, cwd: Path | None = None, search_content: bool = False,
+    pinned: bool = False, tag: str | None = None,
+):
+    sessions = list_sessions(query, cwd=cwd, search_content=search_content, pinned=pinned, tag=tag)
     if not sessions:
-        if pinned:
+        if pinned or tag is not None:
             message = "No saved sessions match."
         elif cwd is not None:
             message = "No saved sessions match in this directory."
@@ -264,7 +280,8 @@ def _show_sessions(query: str = "", *, cwd: Path | None = None, search_content: 
         console.print(message, style="dim")
     for s in sessions:
         title = f"{s['title']} | " if s.get("title") else ""
-        console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {title}{s['preview']}", markup=False)
+        tags = f"[{', '.join(s['tags'])}] " if s.get("tags") else ""
+        console.print(f"  {s['id']} ({s['model']}, {s['saved_at']}) {title}{tags}{s['preview']}", markup=False)
 
 
 def _show_pricing(rows: list[dict]) -> None:
@@ -726,6 +743,27 @@ def main():
             console.print(f"Renamed session: {saved.session_id}\nTitle: {saved.title}", markup=False)
         return
 
+    if args.tag_session is not None or args.untag_session is not None:
+        session_id, tag = args.tag_session if args.tag_session is not None else args.untag_session
+        saved = _require_saved_session(session_id)
+        try:
+            if args.tag_session is not None:
+                saved = add_session_tag(saved.session_id, tag)
+            else:
+                saved = remove_session_tag(saved.session_id, tag)
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        except OSError:
+            err_console.print("Could not update the session tags.", style="red")
+            raise SystemExit(1) from None
+        verb = "Tagged" if args.tag_session is not None else "Untagged"
+        console.print(
+            f"{verb} session: {saved.session_id}\nTags: {', '.join(saved.tags) or '(none)'}",
+            markup=False,
+        )
+        return
+
     if args.pin_session is not None or args.unpin_session is not None:
         session_id = args.pin_session if args.pin_session is not None else args.unpin_session
         saved = _require_saved_session(session_id)
@@ -750,9 +788,15 @@ def main():
     if args.list_sessions is not None:
         cwd = Path.cwd() if args.here else None
         if args.json:
-            print(json.dumps(list_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)))
+            print(json.dumps(list_sessions(
+                args.list_sessions, cwd=cwd, search_content=args.search_content,
+                pinned=args.pinned, tag=args.tag,
+            )))
         else:
-            _show_sessions(args.list_sessions, cwd=cwd, search_content=args.search_content, pinned=args.pinned)
+            _show_sessions(
+                args.list_sessions, cwd=cwd, search_content=args.search_content,
+                pinned=args.pinned, tag=args.tag,
+            )
         return
 
     if args.usage_report:
@@ -780,6 +824,8 @@ def main():
             payload = {"id": saved.session_id}
             if saved.title is not None:
                 payload["title"] = saved.title
+            if saved.tags:
+                payload["tags"] = list(saved.tags)
             payload.update({
                 "model": saved.model, "saved_at": saved.saved_at,
                 "stored_messages": len(saved.messages), "retained_turns": turns,
@@ -815,8 +861,9 @@ def main():
             print(json.dumps(payload))
         else:
             title = f"\nTitle: {saved.title}" if saved.title is not None else ""
+            tags = f"\nTags: {', '.join(saved.tags)}" if saved.tags else ""
             console.print(
-                f"Session: {saved.session_id}{title}\nModel: {saved.model}\nSaved: {saved.saved_at}\n"
+                f"Session: {saved.session_id}{title}{tags}\nModel: {saved.model}\nSaved: {saved.saved_at}\n"
                 f"Messages: {len(saved.messages)}\nRetained turns: {turns}",
                 markup=False,
             )
