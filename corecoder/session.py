@@ -24,6 +24,8 @@ SESSIONS_DIR = Path.home() / ".corecoder" / "sessions"
 _SAFE_SESSION_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MAX_SESSION_ID_LEN = 100  # keep filenames comfortably under the OS limit
 _MAX_SESSION_TITLE_LEN = 120
+_MAX_SESSION_TAGS = 20
+_MAX_SESSION_TAG_LEN = 32
 
 
 def _validate_session_title(title: str) -> str | None:
@@ -33,6 +35,37 @@ def _validate_session_title(title: str) -> str | None:
     if len(title) > _MAX_SESSION_TITLE_LEN or not title.isprintable():
         raise ValueError("Invalid session title: use at most 120 printable characters on one line.")
     return title
+
+
+def _validate_session_tag(tag: str) -> str:
+    tag = tag.strip()
+    if not tag:
+        raise ValueError("Invalid session tag: tags cannot be empty.")
+    if len(tag) > _MAX_SESSION_TAG_LEN or not tag.isprintable() or "," in tag:
+        raise ValueError("Invalid session tag: use at most 32 printable characters with no commas.")
+    return tag
+
+
+def _normalize_tags(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    tags: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        try:
+            tag = _validate_session_tag(item)
+        except ValueError:
+            continue
+        folded = tag.casefold()
+        if folded in seen:
+            continue
+        seen.add(folded)
+        tags.append(tag)
+        if len(tags) >= _MAX_SESSION_TAGS:
+            break
+    return tuple(tags)
 
 
 def _normalize_session_id(session_id: str | None) -> str:
@@ -172,11 +205,14 @@ def _write_session(
     pinned_at: str | None = None, preserve_pinned: bool = True,
     title: str | None = None, preserve_title: bool = True,
     usage: SessionUsage | None = None, preserve_usage: bool = True,
+    tags: tuple[str, ...] | None = None, preserve_tags: bool = True,
 ) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
     existing: dict = {}
-    if not create_only and (preserve_pinned or preserve_title or (preserve_usage and usage is None)):
+    if not create_only and (
+        preserve_pinned or preserve_title or preserve_tags or (preserve_usage and usage is None)
+    ):
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -191,6 +227,8 @@ def _write_session(
                 title = _validate_session_title(existing["title"])
             except ValueError:
                 title = None
+        if preserve_tags and tags is None:
+            tags = _normalize_tags(existing.get("tags"))
         if preserve_usage and usage is None:
             usage = _parse_usage(existing.get("usage"))
     data = {
@@ -205,6 +243,8 @@ def _write_session(
         data["pinned_at"] = pinned_at
     if title:
         data["title"] = title
+    if tags:
+        data["tags"] = list(tags)
     if usage is not None:
         data["usage"] = _serialize_usage(usage)
 
@@ -267,6 +307,7 @@ class SavedSession:
     pinned_at: str | None = None
     title: str | None = None
     usage: SessionUsage | None = None
+    tags: tuple[str, ...] = ()
 
     def retained_turn_starts(self) -> list[int]:
         start = 2 if ContextManager.has_summary_prefix(self.messages) else 0
@@ -291,6 +332,8 @@ class SavedSession:
             data["cwd"] = self.cwd
         if self.title is not None:
             data["title"] = self.title
+        if self.tags:
+            data["tags"] = list(self.tags)
         return data
 
 
@@ -530,12 +573,14 @@ def _parse_session_data(session_id: str, data: object) -> SavedSession:
     usage = _parse_usage(data.get("usage"))
     if usage is not None and not usage.models and usage.total_tokens:
         usage = SessionUsage(usage.prompt_tokens, usage.completion_tokens, {model: (usage.prompt_tokens, usage.completion_tokens)})
+    tags = _normalize_tags(data.get("tags"))
     return SavedSession(
         session_id, model, saved_at if isinstance(saved_at, str) and saved_at else "?", messages,
         cwd if isinstance(cwd, str) else None,
         pinned_at if isinstance(pinned_at, str) and pinned_at else None,
         title,
         usage,
+        tags,
     )
 
 
@@ -559,6 +604,45 @@ def set_session_title(session_id: str, title: str) -> SavedSession:
     return read_session(saved.session_id)
 
 
+def set_session_tags(session_id: str, tags: list[str] | tuple[str, ...]) -> SavedSession:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for raw in tags:
+        tag = _validate_session_tag(raw)
+        folded = tag.casefold()
+        if folded not in seen:
+            seen.add(folded)
+            clean.append(tag)
+    if len(clean) > _MAX_SESSION_TAGS:
+        raise ValueError(f"Invalid session tags: at most {_MAX_SESSION_TAGS} tags per session.")
+    saved = read_session(session_id)
+    _write_session(
+        saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
+        pinned_at=saved.pinned_at, preserve_pinned=False, title=saved.title, preserve_title=False,
+        tags=tuple(clean), preserve_tags=False,
+    )
+    return read_session(saved.session_id)
+
+
+def add_session_tag(session_id: str, tag: str) -> SavedSession:
+    tag = _validate_session_tag(tag)
+    saved = read_session(session_id)
+    if any(existing.casefold() == tag.casefold() for existing in saved.tags):
+        raise ValueError(f"Session {saved.session_id} already has tag '{tag}'.")
+    if len(saved.tags) >= _MAX_SESSION_TAGS:
+        raise ValueError(f"Invalid session tags: at most {_MAX_SESSION_TAGS} tags per session.")
+    return set_session_tags(saved.session_id, (*saved.tags, tag))
+
+
+def remove_session_tag(session_id: str, tag: str) -> SavedSession:
+    tag = _validate_session_tag(tag)
+    saved = read_session(session_id)
+    remaining = tuple(existing for existing in saved.tags if existing.casefold() != tag.casefold())
+    if len(remaining) == len(saved.tags):
+        raise ValueError(f"Session {saved.session_id} does not have tag '{tag}'.")
+    return set_session_tags(saved.session_id, remaining)
+
+
 def load_session(session_id: str) -> tuple[list[dict], str] | None:
     """Load a saved session. Returns (messages, model) or None."""
     try:
@@ -570,12 +654,13 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
 
 def list_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
-    pinned: bool = False, limit: int | None = 20,
+    pinned: bool = False, tag: str | None = None, limit: int | None = 20,
 ) -> list[dict]:
     """List matching sessions, with pinned sessions ahead of recent filenames."""
     query = query.strip().casefold()
     if search_content and not query:
         return []
+    wanted_tag = tag.casefold() if tag is not None else None
     sessions = []
     for f in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
         if f.stem != _normalize_session_id(f.stem):
@@ -585,6 +670,8 @@ def list_sessions(
         except (ValueError, OSError):
             continue
         if pinned and not saved.pinned_at:
+            continue
+        if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
             continue
         if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
             continue
@@ -600,11 +687,13 @@ def list_sessions(
                 if message["role"] == "user" and isinstance(content, str) and content:
                     preview = content[:80]
                     break
-            if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview, saved.title or "")):
+            if query and not any(query in field.casefold() for field in (f.stem, saved.model, preview, saved.title or "", *saved.tags)):
                 continue
         record = {"id": f.stem}
         if saved.title is not None:
             record["title"] = saved.title
+        if saved.tags:
+            record["tags"] = list(saved.tags)
         record.update({
             "model": saved.model,
             "saved_at": saved.saved_at,
@@ -874,6 +963,7 @@ def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[d
                 "file": filename,
                 "stored_messages": len(saved.messages),
                 "retained_turns": len(saved.retained_turn_starts()),
+                **({"tags": list(saved.tags)} if saved.tags else {}),
             })
         (staging / "index.json").write_text(
             json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
@@ -917,6 +1007,7 @@ def backup_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[d
                 "bytes": len(raw),
                 "stored_messages": len(saved.messages),
                 "retained_turns": len(saved.retained_turn_starts()),
+                **({"tags": list(saved.tags)} if saved.tags else {}),
             })
         (staging / "index.json").write_text(
             json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",

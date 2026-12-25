@@ -42,6 +42,8 @@ def main():
         assert "--repo-map" in help_result.stdout
         assert "--permissions" in help_result.stdout
         assert "--revoke-tool" in help_result.stdout
+        assert "--tag-session" in help_result.stdout
+        assert "--untag-session" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -532,6 +534,22 @@ def main():
         )
         assert json.loads(empty_pins.stdout) == []
         assert "pinned_at" not in json.loads(pinned_fixture.read_text(encoding="utf-8"))
+        tagged = subprocess.run(
+            [cli, "--tag-session", "pinned-session", "Release"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert tagged.stdout.strip() == "Tagged session: pinned-session\nTags: Release" and not tagged.stderr
+        tagged_catalog = subprocess.run(
+            [cli, "--list-sessions", "--tag", "release", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert json.loads(tagged_catalog.stdout)[0]["tags"] == ["Release"]
+        untagged = subprocess.run(
+            [cli, "--untag-session", "pinned-session", "release"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert untagged.stdout.strip() == "Untagged session: pinned-session\nTags: (none)" and not untagged.stderr
+        assert "tags" not in json.loads(pinned_fixture.read_text(encoding="utf-8"))
         forked = subprocess.run([cli, "--fork-session", "wheel-session", "--before-turn", "2"], cwd=work, env=env,
                                  capture_output=True, text=True, check=True, timeout=20)
         assert forked.stdout.startswith("Forked session: ") and not forked.stderr
