@@ -68,7 +68,7 @@ from .session import (
     usage_by_project,
     usage_snapshot,
 )
-from .tools import ALL_TOOLS
+from .tools import ALL_TOOLS, load_claude_mem_tools
 
 console = Console()
 err_console = Console(stderr=True)
@@ -1054,7 +1054,7 @@ def main():
     try:
         agent = Agent(
             llm=llm,
-            tools=[*ALL_TOOLS, *load_mcp_tools()],
+            tools=[*ALL_TOOLS, *load_mcp_tools(), *load_claude_mem_tools()],
             max_context_tokens=config.max_context_tokens,
             permission=permission,
             hooks=load_hooks(),
