@@ -734,6 +734,32 @@ def main():
             capture_output=True, text=True, check=True, timeout=20,
         )
         assert "Nothing to undo." in checkpoints_empty.stdout and not checkpoints_empty.stderr
+        checkpoint_store.write_bytes(checkpoint_before)
+        checkpoint_edited.write_bytes(b"after\n")
+        checkpoint_created.write_bytes(b"created\n")
+        checkpoints_discarded = subprocess.run(
+            [cli, "--discard-checkpoints", "1"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Discarded 1 checkpoint; 1 pending" in checkpoints_discarded.stdout
+        assert not checkpoints_discarded.stderr
+        assert checkpoint_edited.read_bytes() == b"after\n"
+        assert checkpoint_created.read_bytes() == b"created\n"
+        assert [row["path"] for row in json.loads(checkpoint_store.read_text(encoding="utf-8"))] == [
+            str(checkpoint_edited)
+        ]
+        checkpoints_discarded_rest = subprocess.run(
+            [cli, "--discard-checkpoints", "1"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Discarded 1 checkpoint; 0 pending" in checkpoints_discarded_rest.stdout
+        assert not checkpoints_discarded_rest.stderr
+        checkpoints_discarded_empty = subprocess.run(
+            [cli, "--discard-checkpoints", "1"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Nothing to discard." in checkpoints_discarded_empty.stdout
+        assert not checkpoints_discarded_empty.stderr
         doctor_json = subprocess.run(
             [cli, "--doctor", "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=True, timeout=20,
@@ -811,6 +837,7 @@ def main():
                     str(checkout / "tests/test_session_lifecycle.py"),
                     str(checkout / "tests/test_session_continue_cli.py"),
                     str(checkout / "tests/test_session_prune.py"),
+                    str(checkout / "tests/test_checkpoint_discard.py"),
                     str(checkout / "tests/test_budget.py"),
                     str(checkout / "tests/test_multi_agent.py"),
                     str(checkout / "tests/test_instructions.py"),
@@ -859,6 +886,9 @@ def main():
                       "checkpointListTextExit": checkpoints_text.returncode,
                       "checkpointUndoExit": checkpoints_undone.returncode,
                       "checkpointEmptyUndoExit": checkpoints_empty.returncode,
+                      "checkpointDiscardExit": checkpoints_discarded.returncode,
+                      "checkpointDiscardRestExit": checkpoints_discarded_rest.returncode,
+                      "checkpointDiscardEmptyExit": checkpoints_discarded_empty.returncode,
                       "doctorJsonExit": doctor_json.returncode,
                       "doctorTextExit": doctor_text.returncode,
                       "doctorStatus": doctor_report["ok"],

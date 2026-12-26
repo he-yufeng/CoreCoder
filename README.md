@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.7k-line engine inside 7,178 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.7k-line engine inside 7,235 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,655 engine / 7,178 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,655 engine / 7,235 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 2,655 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 31 files: 7,178 physical lines, 6,220 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 2,655 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 31 files: 7,235 physical lines, 6,271 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -114,11 +114,11 @@ corecoder/
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
 ├── repomap.py      bounded file and symbol map for --repo-map 185 lines
-├── cli.py          REPL + slash commands + one-shot       1686 lines
+├── cli.py          REPL + slash commands + one-shot       1731 lines
 ├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
-├── checkpoints.py  /undo snapshot and restore              149 lines
+├── checkpoints.py  /undo snapshot and restore              161 lines
 ├── demo.py         offline end-to-end demo                 101 lines
 └── tools/
     ├── bash.py       shell + dangerous-command gate + cd  203 lines
@@ -244,6 +244,7 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /undo            revert the most recent file change
 /undo 3          revert the last three file changes
 /checkpoints     list pending undo checkpoints newest first
+/checkpoints discard [N] drop pending checkpoints without reverting files
 /permissions     list tools saved with always-allow consent
 /revoke TOOL     remove a tool from the saved always-allow list
 /plan            toggle plan mode (read-only, then a plan to approve)
@@ -328,6 +329,8 @@ Can't remember which saved branch you want to resume? Run `corecoder --compare-s
 Session IDs are sanitized to safe characters before they become filenames, every archive lands under `~/.corecoder/sessions`, and a malicious session name can't traverse out. Undo history persists the same way: checkpoints land in `~/.corecoder/checkpoints.json`, so `/undo` still reaches back after a restart. Run `/checkpoints` to see pending undo entries newest first, whether each will restore prior contents or remove a created file, and whether the file was modified since the edit or is now missing. Use `/undo` for the top entry or `/undo N` for the last N; a conflict stops that batch and keeps the remaining checkpoints. Each checkpoint also records the bytes the edit produced; if the file changed again by hand or through bash, `/undo` keeps the newer work and the checkpoint instead of overwriting it. The cost estimate behind `/tokens` reads a built-in price table, and `~/.corecoder/pricing.json` overrides any entry in it, so a new model or a moved price lands without waiting for a release.
 
 To check or recover pending undo checkpoints without entering the REPL, run `corecoder --list-checkpoints` and `corecoder --undo-checkpoints N`. The list shows the same entries as `/checkpoints` without printing file contents; add `--json` to get an array of `index`, `path`, `action` and `state` records. `--undo-checkpoints N` restores up to N checkpoints with the same conflict protection as `/undo N`: if the newest checkpoint cannot be reverted because the file changed after the edit, it stops, keeps the checkpoint, and exits 1. Both commands work offline, need no API key, and leave saved sessions untouched.
+
+To drop pending checkpoints without reverting files, run `corecoder --discard-checkpoints N`. It removes up to N newest entries from the stored stack and never touches the files those checkpoints describe, so a conflicted entry that blocks `/undo` can be cleared once you decide to keep the newer bytes. The count must be between 1 and 100; an empty stack prints `Nothing to discard.` and exits 0. Inside the REPL, `/checkpoints discard [N]` does the same without calling the model.
 
 To diagnose a local setup before spending a request, run `corecoder --doctor` or `corecoder --doctor --json`. It reports the effective model and provider, whether an API key is present, the base URL with credentials, query and fragment removed, the `.env` location, `CORECODER.md`, workspace skills, hook counts, statically parsed MCP server entries, session count and pending checkpoints. It never prints key values, header values, env values or file contents, never runs hooks or starts MCP servers, and never contacts a provider. Malformed local configuration makes it exit 1; a missing API key is only a warning.
 
