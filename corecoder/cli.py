@@ -127,6 +127,7 @@ def _parse_args():
     )
     sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
+    sessions.add_argument("--discard-checkpoints", type=int, metavar="N", help="Drop up to N newest pending undo checkpoints without touching files offline")
     sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     sessions.add_argument("--pricing", action="store_true", help="List effective per-model prices in USD per million tokens offline")
@@ -185,6 +186,8 @@ def _parse_args():
             p.error("--tag must be a printable tag of at most 32 characters with no commas")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
+    if args.json and args.discard_checkpoints is not None:
+        p.error("--json cannot be combined with --discard-checkpoints")
     if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
         p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
     if args.save_provider and args.api_key:
@@ -213,6 +216,8 @@ def _parse_args():
             p.error(f"--revoke-tool: {exc}")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
+    if args.discard_checkpoints is not None and not 1 <= args.discard_checkpoints <= 100:
+        p.error("--discard-checkpoints must be between 1 and 100")
     if args.prune_sessions is not None and args.prune_sessions < 0:
         p.error("--prune-sessions must be zero or positive")
     if args.dry_run and args.prune_sessions is None:
@@ -262,6 +267,7 @@ def _parse_args():
             ("--prune-sessions", args.prune_sessions is not None),
             ("--list-checkpoints", args.list_checkpoints),
             ("--undo-checkpoints", args.undo_checkpoints is not None),
+            ("--discard-checkpoints", args.discard_checkpoints is not None),
             ("--doctor", args.doctor),
             ("--usage-report", args.usage_report),
             ("--pricing", args.pricing),
@@ -592,6 +598,23 @@ def _show_checkpoints(*, hint: str = "/undo or /undo N") -> None:
             note = " [yellow]cannot read current file[/yellow]"
         console.print(f"  {entry['index']}. [cyan]{entry['path']}[/cyan] ({action}){note}")
     console.print(f"[dim]Use {hint} to revert the most recent checkpoint(s).[/dim]")
+    console.print("[dim]Use /checkpoints discard N or corecoder --discard-checkpoints N to drop entries without touching files.[/dim]")
+
+
+def _discard_pending_checkpoints(steps: int) -> int:
+    from .checkpoints import discard, pending
+
+    removed = discard(steps)
+    left = pending()
+    if not removed:
+        console.print("Nothing to discard.")
+    else:
+        noun = "checkpoint" if removed == 1 else "checkpoints"
+        console.print(
+            f"Discarded {removed} {noun}; {left} pending. No files were changed.",
+            markup=False,
+        )
+    return removed
 
 
 def _undo_pending_checkpoints(steps: int) -> bool:
@@ -732,6 +755,10 @@ def main():
             print(json.dumps(pending_entries()))
         else:
             _show_checkpoints(hint="corecoder --undo-checkpoints N")
+        return
+
+    if args.discard_checkpoints is not None:
+        _discard_pending_checkpoints(args.discard_checkpoints)
         return
 
     if args.undo_checkpoints is not None:
@@ -1425,6 +1452,23 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
         if user_input == "/checkpoints":
             _show_checkpoints()
             continue
+        if user_input.startswith("/checkpoints "):
+            parts = user_input.split()
+            if len(parts) in (2, 3) and parts[1] == "discard":
+                steps = 1
+                valid = True
+                if len(parts) == 3:
+                    try:
+                        steps = int(parts[2])
+                    except ValueError:
+                        valid = False
+                    if not 1 <= steps <= 100:
+                        valid = False
+                if valid:
+                    _discard_pending_checkpoints(steps)
+                    continue
+            console.print("[yellow]Usage: /checkpoints discard [N][/yellow]")
+            continue
         if user_input == "/permissions":
             permission = agent.permission
             if permission is None:
@@ -1659,6 +1703,7 @@ def _show_help():
         "  /diff          Show files modified this session\n"
         "  /export [FILE] Export the dialogue as Markdown (stdout without FILE)\n"
         "  /checkpoints   List pending undo checkpoints newest first\n"
+        "  /checkpoints discard [N]  Drop pending checkpoints without touching files\n"
         "  /undo [N]      Revert the most recent file change, or the last N\n"
         "  /permissions   List tools saved with always-allow consent\n"
         "  /revoke TOOL   Remove a tool from the saved always-allow list\n"

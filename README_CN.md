@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.7k 行引擎、整包 7178 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.7k 行引擎、整包 7235 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2655 行 / 整包 7178 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2655 行 / 整包 7235 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2655 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 7178 行、净 6220 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2655 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 7235 行、净 6271 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -115,10 +115,10 @@ corecoder/
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── repomap.py      有界文件与符号地图（--repo-map）      185 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1686 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1731 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
-├── checkpoints.py  /undo 快照与回滚                     149 行
+├── checkpoints.py  /undo 快照与回滚                     161 行
 ├── demo.py         离线端到端演示                       101 行
 └── tools/
     ├── bash.py       shell + 危险命令闸 + cd 追踪      203 行
@@ -244,6 +244,7 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /undo            撤销最近一次文件改动
 /undo 3          撤销最近三次文件改动
 /checkpoints     按从新到旧列出待撤销检查点
+/checkpoints discard [N] 不恢复文件，仅丢弃待撤销检查点
 /permissions     列出已保存的「一直允许」工具
 /revoke TOOL     从已保存的「一直允许」列表移除一个工具
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
@@ -328,6 +329,8 @@ corecoder --resume NEW_ID
 会话 ID 会先清洗成安全字符再拿去当文件名，存档统统落在 `~/.corecoder/sessions` 里，恶意会话名穿越不出去。undo 历史也一样落盘：快照写在 `~/.corecoder/checkpoints.json`，重启之后 `/undo` 照样能往回撤。`/checkpoints` 按从新到旧列出待撤销项、每项会恢复旧内容还是删除新建文件，以及文件是否在编辑后被修改或已经不存在。用 `/undo` 撤销栈顶，或用 `/undo N` 连续撤销最近 N 项；遇到冲突会停下并保留剩余快照。每份快照还会记下这次编辑实际写出的字节；如果文件后来又被手工或 bash 改过，`/undo` 会保留后来的改动和快照，不会直接覆盖。`/tokens` 的费用估算读的是内置价目表，在 `~/.corecoder/pricing.json` 里写自己的价格就会盖掉对应条目，新模型、调价都不用等发版。
 
 不想进 REPL 也可以查看或恢复待撤销检查点：`corecoder --list-checkpoints` 列出与 `/checkpoints` 相同的条目，不打印文件内容；加 `--json` 会返回由 `index`、`path`、`action`、`state` 组成的数组。`corecoder --undo-checkpoints N` 最多恢复 N 份检查点，冲突保护与 `/undo N` 相同：如果最新的检查点因为文件在编辑后被修改而无法恢复，就停下、保留该检查点并以退出码 1 结束。两个命令都离线运行，不需要 API key，也不会改动已保存会话。
+
+如果不想恢复文件，只想丢掉待撤销检查点，可以运行 `corecoder --discard-checkpoints N`。它会从已保存的栈中移除最多 N 条最新记录，不会改动这些检查点对应的文件，因此挡住 `/undo` 的冲突项可以在决定保留较新内容后这样清掉。数量必须在 1 到 100 之间；栈为空时打印 `Nothing to discard.` 并以 0 退出。在 REPL 里，`/checkpoints discard [N]` 有同样的效果，并且不会调用模型。
 
 在花请求额度之前想先核对本机配置，用 `corecoder --doctor` 或 `corecoder --doctor --json`。它报告实际生效的模型和 provider、是否配置了 API key、去掉账号密码、查询串和 fragment 的 base URL、`.env` 位置、`CORECODER.md`、工作区技能、钩子数量、静态检查的 MCP 服务器配置、会话数量和待撤销检查点。它不打印任何 key、header、env 的值或文件正文，不执行钩子、不启动 MCP 服务器，也不连接 provider。本地配置格式损坏时退出 1；只缺 API key 时仅记为警告。
 
