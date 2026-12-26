@@ -53,6 +53,7 @@ from .session import (
     fork_session,
     latest_session_id,
     list_sessions,
+    prune_sessions,
     read_session,
     remove_session_tag,
     reset_usage,
@@ -120,8 +121,13 @@ def _parse_args():
     sessions.add_argument("--tag-session", nargs=2, metavar=("ID", "TAG"), help="Add a tag to a saved session offline")
     sessions.add_argument("--untag-session", nargs=2, metavar=("ID", "TAG"), help="Remove a tag from a saved session offline")
     sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
+    sessions.add_argument(
+        "--prune-sessions", type=int, metavar="KEEP",
+        help="Delete the oldest unpinned saved sessions, keeping the newest KEEP matching sessions offline",
+    )
     sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
+    sessions.add_argument("--discard-checkpoints", type=int, metavar="N", help="Drop up to N newest pending undo checkpoints without touching files offline")
     sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
     sessions.add_argument("--usage-report", action="store_true", help="Summarize recorded token usage and estimated cost across saved sessions offline")
     sessions.add_argument("--pricing", action="store_true", help="List effective per-model prices in USD per million tokens offline")
@@ -139,8 +145,9 @@ def _parse_args():
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
-    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --prune-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
+    p.add_argument("--dry-run", action="store_true", help="With --prune-sessions, show what would be deleted without deleting")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
@@ -171,7 +178,7 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.tag is not None and args.list_sessions is None:
+    if args.tag is not None and args.list_sessions is None and args.prune_sessions is None:
         p.error("--tag requires --list-sessions")
     if args.tag is not None:
         args.tag = args.tag.strip()
@@ -179,8 +186,10 @@ def _parse_args():
             p.error("--tag must be a printable tag of at most 32 characters with no commas")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
+    if args.json and args.discard_checkpoints is not None:
+        p.error("--json cannot be combined with --discard-checkpoints")
+    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -207,11 +216,18 @@ def _parse_args():
             p.error(f"--revoke-tool: {exc}")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
+    if args.discard_checkpoints is not None and not 1 <= args.discard_checkpoints <= 100:
+        p.error("--discard-checkpoints must be between 1 and 100")
+    if args.prune_sessions is not None and args.prune_sessions < 0:
+        p.error("--prune-sessions must be zero or positive")
+    if args.dry_run and args.prune_sessions is None:
+        p.error("--dry-run requires --prune-sessions")
     if (
-        args.here and args.list_sessions is None and args.export_all_sessions is None
-        and args.backup_sessions is None and not args.usage_report and not args.continue_session
+        args.here and args.list_sessions is None and args.prune_sessions is None
+        and args.export_all_sessions is None and args.backup_sessions is None
+        and not args.usage_report and not args.continue_session
     ):
-        p.error("--here requires --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue")
+        p.error("--here requires --list-sessions, --prune-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue")
     if args.continue_session and args.resume is not None:
         p.error("--continue cannot be combined with --resume")
     if args.continue_session and args.demo:
@@ -248,8 +264,10 @@ def _parse_args():
             ("--tag-session", args.tag_session is not None),
             ("--untag-session", args.untag_session is not None),
             ("--delete-session", args.delete_session is not None),
+            ("--prune-sessions", args.prune_sessions is not None),
             ("--list-checkpoints", args.list_checkpoints),
             ("--undo-checkpoints", args.undo_checkpoints is not None),
+            ("--discard-checkpoints", args.discard_checkpoints is not None),
             ("--doctor", args.doctor),
             ("--usage-report", args.usage_report),
             ("--pricing", args.pricing),
@@ -580,6 +598,23 @@ def _show_checkpoints(*, hint: str = "/undo or /undo N") -> None:
             note = " [yellow]cannot read current file[/yellow]"
         console.print(f"  {entry['index']}. [cyan]{entry['path']}[/cyan] ({action}){note}")
     console.print(f"[dim]Use {hint} to revert the most recent checkpoint(s).[/dim]")
+    console.print("[dim]Use /checkpoints discard N or corecoder --discard-checkpoints N to drop entries without touching files.[/dim]")
+
+
+def _discard_pending_checkpoints(steps: int) -> int:
+    from .checkpoints import discard, pending
+
+    removed = discard(steps)
+    left = pending()
+    if not removed:
+        console.print("Nothing to discard.")
+    else:
+        noun = "checkpoint" if removed == 1 else "checkpoints"
+        console.print(
+            f"Discarded {removed} {noun}; {left} pending. No files were changed.",
+            markup=False,
+        )
+    return removed
 
 
 def _undo_pending_checkpoints(steps: int) -> bool:
@@ -722,6 +757,10 @@ def main():
             _show_checkpoints(hint="corecoder --undo-checkpoints N")
         return
 
+    if args.discard_checkpoints is not None:
+        _discard_pending_checkpoints(args.discard_checkpoints)
+        return
+
     if args.undo_checkpoints is not None:
         if _undo_pending_checkpoints(args.undo_checkpoints):
             raise SystemExit(1)
@@ -783,6 +822,44 @@ def main():
             err_console.print("Could not delete the session file.", style="red")
             raise SystemExit(1) from None
         console.print(f"Deleted session: {saved.session_id}", markup=False)
+        return
+
+    if args.prune_sessions is not None:
+        try:
+            report = prune_sessions(
+                args.prune_sessions,
+                cwd=Path.cwd() if args.here else None,
+                tag=args.tag,
+                dry_run=args.dry_run,
+            )
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        if args.json:
+            print(json.dumps(report.to_payload()))
+        else:
+            removals = report.would_remove if report.dry_run else report.removed
+            if not removals:
+                verb = "would be pruned" if report.dry_run else "pruned"
+                console.print(f"No saved sessions {verb}.", style="dim")
+            else:
+                label = "Would delete" if report.dry_run else "Deleted"
+                console.print(
+                    f"{label} {len(removals)} saved session(s), keeping newest {report.keep} unpinned "
+                    f"and {report.pinned} pinned:",
+                    markup=False,
+                )
+                for session_id in removals:
+                    console.print(f"  {session_id}", markup=False)
+            if report.skipped:
+                console.print(f"Skipped {report.skipped} unreadable session file(s).", style="dim")
+        if report.failed:
+            err_console.print(
+                f"Could not delete {len(report.failed)} session file(s): {', '.join(report.failed)}",
+                style="red",
+                markup=False,
+            )
+            raise SystemExit(1)
         return
 
     if args.list_sessions is not None:
@@ -1330,6 +1407,39 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 continue
             console.print(f"{'Pinned' if user_input == '/pin' else 'Unpinned'} session: {session_id}", markup=False)
             continue
+        if user_input == "/rename" or user_input.startswith("/rename "):
+            if session_id is None:
+                console.print("[dim]No saved session. Use /save first.[/dim]")
+                continue
+            title = user_input[len("/rename"):].strip()
+            if not title:
+                console.print("[yellow]Usage: /rename TITLE[/yellow]")
+                continue
+            try:
+                saved = set_session_title(session_id, title)
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]Could not rename the session: {exc}[/red]", markup=False)
+                continue
+            console.print(f"Renamed session {session_id}: {saved.title}", markup=False)
+            continue
+        if user_input in ("/tag", "/untag") or user_input.startswith(("/tag ", "/untag ")):
+            if session_id is None:
+                console.print("[dim]No saved session. Use /save first.[/dim]")
+                continue
+            adding = user_input.startswith("/tag")
+            command = "/tag" if adding else "/untag"
+            tag = user_input[len(command):].strip()
+            if not tag:
+                console.print(f"[yellow]Usage: {command} TAG[/yellow]")
+                continue
+            try:
+                saved = add_session_tag(session_id, tag) if adding else remove_session_tag(session_id, tag)
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]Could not update session tags: {exc}[/red]", markup=False)
+                continue
+            tags = ", ".join(saved.tags) if saved.tags else "(none)"
+            console.print(f"Session tags: {tags}", markup=False)
+            continue
         if user_input == "/diff":
             from .tools.edit import _changed_files
             if not _changed_files:
@@ -1341,6 +1451,23 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
             continue
         if user_input == "/checkpoints":
             _show_checkpoints()
+            continue
+        if user_input.startswith("/checkpoints "):
+            parts = user_input.split()
+            if len(parts) in (2, 3) and parts[1] == "discard":
+                steps = 1
+                valid = True
+                if len(parts) == 3:
+                    try:
+                        steps = int(parts[2])
+                    except ValueError:
+                        valid = False
+                    if not 1 <= steps <= 100:
+                        valid = False
+                if valid:
+                    _discard_pending_checkpoints(steps)
+                    continue
+            console.print("[yellow]Usage: /checkpoints discard [N][/yellow]")
             continue
         if user_input == "/permissions":
             permission = agent.permission
@@ -1401,13 +1528,44 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                     continue
             _undo_pending_checkpoints(steps)
             continue
-        if user_input in (
-            "/sessions", "/sessions --here", "/sessions --pinned",
-            "/sessions --here --pinned", "/sessions --pinned --here",
-        ):
+        if user_input == "/sessions" or user_input.startswith("/sessions "):
+            args = user_input.split()[1:]
+            here = pinned = search_content = False
+            tag = None
+            query = []
+            index = 0
+            valid = True
+            while index < len(args):
+                arg = args[index]
+                if arg == "--here":
+                    here = True
+                elif arg == "--pinned":
+                    pinned = True
+                elif arg == "--search-content":
+                    search_content = True
+                elif arg == "--tag":
+                    index += 1
+                    if index >= len(args) or args[index].startswith("--"):
+                        valid = False
+                        break
+                    tag = args[index]
+                elif arg.startswith("--"):
+                    valid = False
+                    break
+                else:
+                    query.append(arg)
+                index += 1
+            if not valid or (search_content and not query):
+                console.print(
+                    "[yellow]Usage: /sessions [QUERY] [--here] [--pinned] [--tag TAG] [--search-content][/yellow]"
+                )
+                continue
             _show_sessions(
-                cwd=cwd if "--here" in user_input else None,
-                pinned="--pinned" in user_input,
+                " ".join(query),
+                cwd=cwd if here else None,
+                search_content=search_content,
+                pinned=pinned,
+                tag=tag,
             )
             continue
         if user_input == "/mcp" or user_input.startswith("/mcp "):
@@ -1545,13 +1703,16 @@ def _show_help():
         "  /diff          Show files modified this session\n"
         "  /export [FILE] Export the dialogue as Markdown (stdout without FILE)\n"
         "  /checkpoints   List pending undo checkpoints newest first\n"
+        "  /checkpoints discard [N]  Drop pending checkpoints without touching files\n"
         "  /undo [N]      Revert the most recent file change, or the last N\n"
         "  /permissions   List tools saved with always-allow consent\n"
         "  /revoke TOOL   Remove a tool from the saved always-allow list\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
+        "  /rename TITLE  Set a searchable title on the saved session\n"
+        "  /tag TAG       Add a tag to the saved session; /untag TAG removes it\n"
         "  /pin           Pin the saved session; /unpin removes the pin\n"
-        "  /sessions      List saved sessions; filter with --here or --pinned\n"
+        "  /sessions [QUERY] List saved sessions; filters: --here, --pinned, --tag TAG, --search-content\n"
         "  /skills        List workspace skills (.corecoder/skills/<name>/SKILL.md)\n"
         "  /skill <name>  Preview a skill; add a task after the name to run it\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"

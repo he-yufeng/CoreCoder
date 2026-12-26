@@ -17,17 +17,17 @@ USER_AGENT = "claude-mem-corecoder/0.1.0"
 DEFAULT_TIMEOUT = 5.0
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_TOOL_OUTPUT_CHARS = 32_768
+MAX_PRIVATE_PASSES = 64
+MAX_PRIVATE_ATTR_SCAN = 4096
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _VALID_ACTIONS = frozenset({"health", "recall", "search", "semantic", "timeline", "observations", "save"})
+_RESULT_BUCKET_TYPES = frozenset({"observations", "sessions", "prompts", "all"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_CONTROL_CHAR_RE = re.compile(r"[\r\n\x00]")
 
-_INNER_PRIVATE_RE = re.compile(
-    r"<private(?:\s[^>]*)?>(?:(?!</?private\b).)*?</private\s*>",
-    re.IGNORECASE | re.DOTALL,
-)
-_UNCLOSED_PRIVATE_RE = re.compile(r"<private(?:\s[^>]*)?>.*$", re.IGNORECASE | re.DOTALL)
-_STRAY_CLOSE_PRIVATE_RE = re.compile(r"</private\s*>", re.IGNORECASE)
+_PRIVATE_OPEN_CANDIDATE_RE = re.compile(r"<private(?=\s|>)", re.IGNORECASE)
+_PRIVATE_CLOSE_RE = re.compile(r"</private(?:\s[^<>]*)?>", re.IGNORECASE)
 
 _PRIVATE_KEY_BLOCK_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -43,7 +43,8 @@ _SECRET_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{12,}\b"),
     re.compile(r"(?<![A-Za-z0-9])xox[bpas]-[0-9A-Za-z-]{8,}\b"),
 )
-_OBS_ID_RE = re.compile(r"#(\d+)\b")
+_USER_PROMPT_HEADING_RE = re.compile(r"\bUser Prompt\s+#\d+\b", re.IGNORECASE)
+_OBS_ID_RE = re.compile(r"(?<![A-Za-z0-9_])#(\d+)\b")
 
 
 def _is_truthy(value: str | None) -> bool:
@@ -51,15 +52,20 @@ def _is_truthy(value: str | None) -> bool:
 
 
 def validate_project(project: object) -> str:
-    """Require a non-empty project name so memory calls fail closed."""
-    if not isinstance(project, str) or not project.strip():
+    """Require a single-line non-empty project name so memory calls fail closed."""
+    if not isinstance(project, str) or _CONTROL_CHAR_RE.search(project) or not project.strip():
         raise ValueError("project must be a non-empty string")
     return project.strip()
 
 
-def validate_base_url(base_url: str, *, allow_remote: bool = False) -> tuple[str, str, int | None, str]:
+def validate_base_url(
+    base_url: str,
+    *,
+    allow_remote: bool = False,
+    has_credentials: bool = False,
+) -> tuple[str, str, int | None, str]:
     """Validate worker URL and enforce loopback-only access unless explicitly enabled."""
-    if not isinstance(base_url, str) or not base_url.strip():
+    if not isinstance(base_url, str) or _CONTROL_CHAR_RE.search(base_url) or not base_url.strip():
         raise ValueError("base_url must be a non-empty http(s) URL")
     cleaned = base_url.strip().rstrip("/")
     try:
@@ -78,36 +84,118 @@ def validate_base_url(base_url: str, *, allow_remote: bool = False) -> tuple[str
         raise ValueError("base_url must be an absolute http(s) URL without credentials, query, or fragment") from exc
 
     host = parts.hostname.lower()
-    if not allow_remote:
-        is_loopback = host in _LOOPBACK_HOSTS
-        if not is_loopback:
-            try:
-                is_loopback = ipaddress.ip_address(host).is_loopback
-            except ValueError:
-                is_loopback = False
-        if not is_loopback:
+    is_loopback = host in _LOOPBACK_HOSTS
+    if not is_loopback:
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+    if not is_loopback:
+        if not allow_remote:
             raise ValueError(f"refusing non-loopback Claude-Mem worker host {parts.hostname!r}")
+        if has_credentials and parts.scheme != "https":
+            raise ValueError("credentialed non-loopback Claude-Mem worker URLs must use https://")
 
     base_path = parts.path.rstrip("/")
     return parts.scheme, parts.hostname, port, base_path
 
 
+def _find_private_opener_end(text: str, start: int) -> tuple[int, bool]:
+    """Return (end_index, hit_scan_cap). end_index == -1 if not a valid opener."""
+    n = len(text)
+    pos = start + 8  # len("<private")
+    if pos >= n:
+        return -1, False
+    if text[pos] == ">":
+        return pos + 1, False
+    if not text[pos].isspace():
+        return -1, False
+    limit = min(n, pos + MAX_PRIVATE_ATTR_SCAN)
+    quote: str | None = None
+    saw_gt_in_quote = False
+    j = pos + 1
+    while j < limit:
+        ch = text[j]
+        if quote is None:
+            if ch == ">":
+                return j + 1, False
+            if ch == "<":
+                return -1, False
+            if ch in ('"', "'"):
+                quote = ch
+        else:
+            if ch == ">":
+                saw_gt_in_quote = True
+            elif ch == quote:
+                quote = None
+        j += 1
+    return -1, (j >= pos + MAX_PRIVATE_ATTR_SCAN or (quote is not None and saw_gt_in_quote))
+
+
+def _strip_private_tags(text: str) -> str:
+    cleaned = text
+    for _ in range(MAX_PRIVATE_PASSES):
+        ranges: list[tuple[int, int]] = []
+        stack: list[int] = []
+        pos = 0
+        n = len(cleaned)
+        while pos < n:
+            idx = cleaned.find("<", pos)
+            if idx == -1:
+                break
+            low_slice = cleaned[idx : idx + 10].lower()
+            if low_slice.startswith("</private"):
+                close_m = _PRIVATE_CLOSE_RE.match(cleaned, idx)
+                if close_m is not None:
+                    if stack:
+                        open_start = stack.pop()
+                        if not stack:
+                            ranges.append((open_start, close_m.end()))
+                    pos = close_m.end()
+                    continue
+            if low_slice.startswith("<private") and _PRIVATE_OPEN_CANDIDATE_RE.match(cleaned, idx):
+                end_pos, hit_cap = _find_private_opener_end(cleaned, idx)
+                if hit_cap:
+                    # Fail closed on oversized attribute opener or unclosed quoted >: redact to EOF.
+                    outer = stack[0] if stack else idx
+                    stack.clear()
+                    ranges.append((outer, n))
+                    break
+                if end_pos != -1:
+                    stack.append(idx)
+                    pos = end_pos
+                    continue
+            pos = idx + 1
+
+        if stack:
+            ranges.append((stack[0], n))
+
+        if ranges:
+            parts: list[str] = []
+            prev = 0
+            for start_i, end_i in ranges:
+                if start_i > prev:
+                    parts.append(cleaned[prev:start_i])
+                prev = max(prev, end_i)
+            if prev < n:
+                parts.append(cleaned[prev:])
+            cleaned = "".join(parts)
+            continue
+
+        updated, count = _PRIVATE_CLOSE_RE.subn("", cleaned, count=1)
+        if count == 0:
+            break
+        cleaned = updated
+    else:
+        raise ValueError("private-tag normalization exceeded pass limit")
+    return cleaned
+
+
 def redact_text(text: str) -> str:
-    """Strip nested/unclosed <private> tags to EOF and scrub bearer tokens/keys."""
+    """Strip nested/unclosed <private> tags to EOF (linear-time) and scrub bearer tokens/keys."""
     if not isinstance(text, str):
         return ""
-    current = text
-    while True:
-        prev = current
-        while True:
-            inner_next = _INNER_PRIVATE_RE.sub("", current)
-            if inner_next == current:
-                break
-            current = inner_next
-        current = _UNCLOSED_PRIVATE_RE.sub("", current)
-        current = _STRAY_CLOSE_PRIVATE_RE.sub("", current)
-        if current == prev:
-            break
+    current = _strip_private_tags(text)
 
     current = _PRIVATE_KEY_BLOCK_RE.sub("[REDACTED_PRIVATE_KEY]", current)
     current = _UNCLOSED_PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", current)
@@ -140,11 +228,12 @@ def redact_metadata(value: Any) -> Any:
 
 
 def _extract_ids_from_text(text: str) -> list[int]:
+    cleaned = _USER_PROMPT_HEADING_RE.sub(" ", text or "")
     seen: set[int] = set()
     ids: list[int] = []
-    for match in _OBS_ID_RE.finditer(text or ""):
+    for match in _OBS_ID_RE.finditer(cleaned):
         obs_id = int(match.group(1))
-        if obs_id not in seen:
+        if obs_id > 0 and obs_id not in seen:
             seen.add(obs_id)
             ids.append(obs_id)
     return ids
@@ -157,7 +246,8 @@ def _filter_by_project(items: object, project: str) -> list[dict]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        if "project" in item and item["project"] != project:
+        item_proj = item.get("project")
+        if not isinstance(item_proj, str) or item_proj.strip() != project:
             continue
         filtered.append(item)
     return filtered
@@ -173,18 +263,26 @@ class ClaudeMemClient:
         *,
         timeout: float = DEFAULT_TIMEOUT,
         allow_remote: bool | None = None,
+        allow_save: bool | None = None,
         max_response_bytes: int = MAX_RESPONSE_BYTES,
     ):
         resolved_url = base_url or os.getenv("CORECODER_CLAUDE_MEM_URL") or os.getenv("CLAUDE_MEM_URL") or DEFAULT_BASE_URL
         if allow_remote is None:
             allow_remote = _is_truthy(os.getenv("CORECODER_CLAUDE_MEM_ALLOW_REMOTE"))
-        self.scheme, self.hostname, self.port, self.base_path = validate_base_url(resolved_url, allow_remote=allow_remote)
-        self.base_url = f"{self.scheme}://{self._format_netloc()}{self.base_path}"
+        if allow_save is None:
+            allow_save = _is_truthy(os.getenv("CORECODER_CLAUDE_MEM_ALLOW_SAVE"))
+        self.allow_save = bool(allow_save)
         raw_token = token if token is not None else (os.getenv("CLAUDE_MEM_TOKEN") or os.getenv("CLAUDE_MEM_API_TOKEN") or "")
         cleaned_token = raw_token.strip()
-        if any(ch in cleaned_token for ch in ("\r", "\n")):
-            raise ValueError("Claude-Mem token must not contain newline characters")
+        if _CONTROL_CHAR_RE.search(cleaned_token):
+            raise ValueError("Claude-Mem token must not contain newline or control characters")
         self._token = cleaned_token or None
+        self.scheme, self.hostname, self.port, self.base_path = validate_base_url(
+            resolved_url,
+            allow_remote=bool(allow_remote),
+            has_credentials=self._token is not None,
+        )
+        self.base_url = f"{self.scheme}://{self._format_netloc()}{self.base_path}"
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
             raise ValueError("timeout must be a positive number")
         self.timeout = float(timeout)
@@ -227,7 +325,8 @@ class ClaudeMemClient:
         try:
             conn.request(method, path, body=payload, headers=headers)
             response = conn.getresponse()
-            if response.length is not None and response.length > self.max_response_bytes:
+            expected_length = response.length
+            if expected_length is not None and expected_length > self.max_response_bytes:
                 return False, response.status, None, f"response exceeds {self.max_response_bytes} bytes"
             chunks: list[bytes] = []
             total = 0
@@ -239,6 +338,8 @@ class ClaudeMemClient:
                 if total > self.max_response_bytes:
                     return False, response.status, None, f"response exceeds {self.max_response_bytes} bytes"
                 chunks.append(chunk)
+            if expected_length is not None and total < expected_length:
+                return False, response.status, None, f"truncated response ({total}/{expected_length} bytes)"
             raw_body = b"".join(chunks).decode("utf-8", errors="replace").strip()
             if 300 <= response.status < 400:
                 return False, response.status, None, f"redirect HTTP {response.status} refused"
@@ -248,10 +349,10 @@ class ClaudeMemClient:
                 return True, response.status, {}, None
             try:
                 parsed = json.loads(raw_body)
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 return False, response.status, None, f"invalid JSON response: {exc}"
             return True, response.status, parsed, None
-        except (OSError, http.client.HTTPException, ValueError) as exc:
+        except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
             return False, None, None, str(exc)
         finally:
             conn.close()
@@ -286,7 +387,11 @@ class ClaudeMemClient:
             "format": "json",
         }
         if isinstance(obs_type, str) and obs_type.strip():
-            params["type"] = obs_type.strip()
+            cleaned_type = obs_type.strip()
+            if cleaned_type in _RESULT_BUCKET_TYPES:
+                params["type"] = cleaned_type
+            else:
+                params["obs_type"] = cleaned_type
 
         ok, status, data, error = self._request_json("GET", "/api/search", params=params)
         if not ok or not isinstance(data, dict):
@@ -391,6 +496,14 @@ class ClaudeMemClient:
         content = data.get("content") if isinstance(data.get("content"), list) else []
         parts = [block.get("text", "") for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)]
         text = "\n".join(parts)
+        if data.get("isError") is True:
+            return {
+                "text": text,
+                "ids": [],
+                "content": content,
+                "offline": False,
+                "error": text or "timeline returned an error",
+            }
         return {
             "text": text,
             "ids": _extract_ids_from_text(text),
@@ -518,6 +631,7 @@ class ClaudeMemClient:
         title: str | None = None,
         metadata: dict[str, Any] | None = None,
         cwd: str | None = None,
+        allow_save: bool | None = None,
     ) -> dict[str, Any]:
         """Opt-in durable save via POST /api/memory/save with privacy/secret redaction."""
         proj = validate_project(project)
@@ -525,6 +639,10 @@ class ClaudeMemClient:
             raise TypeError("text must be a string")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be an object")
+
+        enabled = self.allow_save if allow_save is None else bool(allow_save)
+        if not enabled:
+            return {"saved": False, "skipped": True, "reason": "save disabled (opt-in only)", "offline": False}
 
         redacted_text = redact_text(text).strip()
         if not redacted_text:
@@ -554,6 +672,8 @@ class ClaudeMemClient:
                 "error": error or "memory save failed",
             }
         if isinstance(data, dict):
+            if data.get("success") is False or data.get("saved") is False or data.get("ok") is False:
+                return {"saved": False, "offline": False, **data}
             return {"saved": True, "offline": False, **data}
         return {"saved": True, "offline": False, "data": data}
 
@@ -636,12 +756,14 @@ class ClaudeMemTool(Tool):
         token: str | None = None,
         default_project: str | None = None,
         allow_remote: bool | None = None,
+        allow_save: bool | None = None,
         timeout: float = DEFAULT_TIMEOUT,
     ):
         self._client = client or ClaudeMemClient(
             base_url=base_url,
             token=token,
             allow_remote=allow_remote,
+            allow_save=allow_save,
             timeout=timeout,
         )
         if default_project is not None:
@@ -650,9 +772,16 @@ class ClaudeMemTool(Tool):
             self.default_project = None
 
     def _resolve_project(self, project: str | None) -> str:
-        # Explicit None may fall back to default_project; explicit empty/whitespace fails closed.
-        candidate = self.default_project if project is None else project
-        return validate_project(candidate)
+        # Lock configured default_project against mismatched model-supplied project overrides.
+        if self.default_project is not None:
+            if project is not None:
+                requested = validate_project(project)
+                if requested != self.default_project:
+                    raise ValueError(
+                        f"project {requested!r} conflicts with configured default_project {self.default_project!r}"
+                    )
+            return self.default_project
+        return validate_project(project)
 
     def execute(
         self,
@@ -732,6 +861,7 @@ def load_claude_mem_tools(
     token: str | None = None,
     default_project: str | None = None,
     allow_remote: bool | None = None,
+    allow_save: bool | None = None,
 ) -> list[Tool]:
     """Return [ClaudeMemTool] only when explicitly opted in via arg or CORECODER_CLAUDE_MEM."""
     if enabled is None:
@@ -745,5 +875,6 @@ def load_claude_mem_tools(
             token=token,
             default_project=project,
             allow_remote=allow_remote,
+            allow_save=allow_save,
         )
     ]

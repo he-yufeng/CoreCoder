@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。3.3k 行引擎、整包 7722 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。3.5k 行引擎、整包 8122 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-3266_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-3474_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 3266 行 / 整包 7722 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 3474 行 / 整包 8122 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 3266 行。连最外层的 CLI、配置、打包一起算，整个包 32 个文件、物理 7722 行、净 6716 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 3474 行。连最外层的 CLI、配置、打包一起算，整个包 32 个文件、物理 8122 行、净 7090 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -104,7 +104,7 @@ corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       266 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   483 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除  1084 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除 / 清理  1180 行
 ├── permissions.py  改动类工具的用户授权               173 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
@@ -115,10 +115,10 @@ corecoder/
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── repomap.py      有界文件与符号地图（--repo-map）      185 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1570 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1731 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
-├── checkpoints.py  /undo 快照与回滚                     149 行
+├── checkpoints.py  /undo 快照与回滚                     161 行
 ├── demo.py         离线端到端演示                       101 行
 └── tools/
     ├── bash.py       shell + 危险命令闸 + cd 追踪      203 行
@@ -129,7 +129,7 @@ corecoder/
     ├── write.py      文件写入                           48 行
     ├── todo.py       agent 自维护的任务清单             79 行
     ├── agent.py      子 agent 团队与隔离                224 行
-    ├── claude_mem.py 可选 Claude-Mem 持久化记忆工具     749 行
+    ├── claude_mem.py 可选 Claude-Mem 持久化记忆工具     880 行
     └── base.py       工具基类                           32 行
 examples/
 ├── plan_hooks_demo.py  离线 plan mode + hooks 演示（免 API key）
@@ -245,10 +245,13 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /undo            撤销最近一次文件改动
 /undo 3          撤销最近三次文件改动
 /checkpoints     按从新到旧列出待撤销检查点
+/checkpoints discard [N] 不恢复文件，仅丢弃待撤销检查点
 /permissions     列出已保存的「一直允许」工具
 /revoke TOOL     从已保存的「一直允许」列表移除一个工具
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
 /save  /sessions 更新当前存档（首次创建）/ 列出会话
+/rename TITLE    给当前已保存会话设置可搜索的标题
+/tag TAG         给当前已保存会话加标签；/untag TAG 移除标签
 /pin  /unpin     置顶 / 取消置顶当前已保存会话
 /skills          列出工作区技能（.corecoder/skills/<名字>/SKILL.md）
 /skill <名字>    预览技能；名字后面接任务则带着技能执行
@@ -274,7 +277,7 @@ corecoder --rename-session ID --title ""
 
 标题只是本地元数据，不会变成一条消息。标题最长 120 个可打印字符，只能占一行，传空标题就清除。改名沿用其他会话命令的原子保存，正文、目录和置顶标记都保留。再次保存同一份存档会保留标题，新建会话分支默认不带标题。有标题的清单和检查 JSON 会多出 `title` 字段，没标题的记录仍保持原来的字段形状。`--search-content` 仍然只查保留的正文，不查标题。
 
-给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--list-sessions --tag TAG` 按单个标签筛选，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。
+给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--list-sessions --tag TAG` 按单个标签筛选，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。交互界面里先 `/save`，再用 `/rename TITLE`、`/tag TAG`、`/untag TAG` 改当前已保存会话；`/sessions` 支持查询词以及 `--here`、`--pinned`、`--tag TAG`、`--search-content` 筛选，全程不调用模型。
 
 只记得对话后面的一句话时，用 `corecoder --list-sessions "发布检查" --search-content`。它查存档里仍保留的用户和助手正文，不查工具输出、隐藏字段或自动摘要。最多列出 20 条，预览取第一条仍保留的用户消息，不输出命中正文。这条命令可离线运行，也可以和 `--here`、`--json` 一起用。
 
@@ -283,6 +286,8 @@ corecoder --rename-session ID --title ""
 重要对话可以用 `corecoder --pin-session ID` 置顶，不再埋在不断增加的新存档后面。置顶项排在普通最近记录之前，`corecoder --list-sessions --pinned` 只列这些会话，JSON 字段保持原样。交互界面先 `/save` 再 `/pin`，`/sessions --pinned` 看置顶清单，`/unpin` 取消标记。再次保存同一份存档会保留置顶，新建会话分支则默认不置顶。离线取消也可以用 `corecoder --unpin-session ID`。
 
 不再需要的存档可以用 `corecoder --delete-session ID` 删除。命令先确认存档能正常读取，再只移除 `~/.corecoder/sessions` 里那一个文件；存档不存在或无法读取时会退出 1 且不删除任何东西，其他存档和 undo 快照都不受影响。整个过程离线完成，不需要 API key。
+
+要清理越来越多的历史存档，可以运行 `corecoder --prune-sessions KEEP`：删除最旧的未置顶存档，只保留最新的 KEEP 个未置顶匹配项；已置顶的存档永不删除，也不计入 KEEP。`--dry-run` 只列出将删除的 ID 而不删除，`--here` 和 `--tag TAG` 用来限定匹配范围，`--json` 返回 matched、kept、removed、failed 等字段。无法读取的存档会统计并原样保留，命令不会打印消息预览或正文。
 
 来回切换仓库时，用 `corecoder --list-sessions --here`，或者在交互界面输入 `/sessions --here`，只找从这个目录启动后保存的会话。`/save` 记的是启动交互界面时的目录，不是 Bash 工具最后一次 `cd` 的位置。筛选按目录精确匹配，先筛再取 20 条，可以和搜索词及 `--json` 一起用。没有目录记录的旧档仍能从全量清单找到；会话分支沿用源存档的目录，续聊不会替你切目录。
 
@@ -325,6 +330,8 @@ corecoder --resume NEW_ID
 会话 ID 会先清洗成安全字符再拿去当文件名，存档统统落在 `~/.corecoder/sessions` 里，恶意会话名穿越不出去。undo 历史也一样落盘：快照写在 `~/.corecoder/checkpoints.json`，重启之后 `/undo` 照样能往回撤。`/checkpoints` 按从新到旧列出待撤销项、每项会恢复旧内容还是删除新建文件，以及文件是否在编辑后被修改或已经不存在。用 `/undo` 撤销栈顶，或用 `/undo N` 连续撤销最近 N 项；遇到冲突会停下并保留剩余快照。每份快照还会记下这次编辑实际写出的字节；如果文件后来又被手工或 bash 改过，`/undo` 会保留后来的改动和快照，不会直接覆盖。`/tokens` 的费用估算读的是内置价目表，在 `~/.corecoder/pricing.json` 里写自己的价格就会盖掉对应条目，新模型、调价都不用等发版。
 
 不想进 REPL 也可以查看或恢复待撤销检查点：`corecoder --list-checkpoints` 列出与 `/checkpoints` 相同的条目，不打印文件内容；加 `--json` 会返回由 `index`、`path`、`action`、`state` 组成的数组。`corecoder --undo-checkpoints N` 最多恢复 N 份检查点，冲突保护与 `/undo N` 相同：如果最新的检查点因为文件在编辑后被修改而无法恢复，就停下、保留该检查点并以退出码 1 结束。两个命令都离线运行，不需要 API key，也不会改动已保存会话。
+
+如果不想恢复文件，只想丢掉待撤销检查点，可以运行 `corecoder --discard-checkpoints N`。它会从已保存的栈中移除最多 N 条最新记录，不会改动这些检查点对应的文件，因此挡住 `/undo` 的冲突项可以在决定保留较新内容后这样清掉。数量必须在 1 到 100 之间；栈为空时打印 `Nothing to discard.` 并以 0 退出。在 REPL 里，`/checkpoints discard [N]` 有同样的效果，并且不会调用模型。
 
 在花请求额度之前想先核对本机配置，用 `corecoder --doctor` 或 `corecoder --doctor --json`。它报告实际生效的模型和 provider、是否配置了 API key、去掉账号密码、查询串和 fragment 的 base URL、`.env` 位置、`CORECODER.md`、工作区技能、钩子数量、静态检查的 MCP 服务器配置、会话数量和待撤销检查点。它不打印任何 key、header、env 的值或文件正文，不执行钩子、不启动 MCP 服务器，也不连接 provider。本地配置格式损坏时退出 1；只缺 API key 时仅记为警告。
 

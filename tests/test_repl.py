@@ -33,6 +33,7 @@ def test_help_prints_commands_and_never_touches_the_model(monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "/undo" in out
+    assert "/rename" in out and "--tag" in out
     assert agent.messages == []
 
 
@@ -391,3 +392,99 @@ def test_export_reports_an_unwritable_path_without_crashing(monkeypatch, tmp_pat
 
     assert "Could not export the dialogue" in capsys.readouterr().out
     assert agent.messages == []
+
+
+def test_repl_renames_and_tags_the_saved_session(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    agent = _agent([LLMResponse(content="saved reply")])
+    agent.chat("keep this")
+
+    repl_with(monkeypatch, agent, [
+        "/save",
+        "/rename Release checklist",
+        "/tag work",
+        "/tag backend",
+        "/sessions --tag work",
+        "/untag work",
+        "/sessions --tag work",
+        "quit",
+    ])
+
+    out = capsys.readouterr().out
+    assert "Renamed session" in out and "Release checklist" in out
+    assert "Session tags: work, backend" in out
+    assert "Session tags: backend" in out
+    assert "No saved sessions match." in out
+    [path] = tmp_path.glob("*.json")
+    saved = session_module.read_session(path.stem)
+    assert saved.title == "Release checklist"
+    assert saved.tags == ("backend",)
+    assert saved.messages[0]["content"] == "keep this"
+    assert agent.session_id == path.stem
+
+
+def test_repl_sessions_filters_by_content_tag_and_here(monkeypatch, tmp_path, capsys):
+    archives = tmp_path / "sessions"
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", archives)
+    work, other = tmp_path / "work", tmp_path / "other"
+    work.mkdir()
+    other.mkdir()
+    session_module.save_session(
+        [{"role": "user", "content": "find the needle later"}], "m", "work-session", cwd=str(work)
+    )
+    session_module.save_session(
+        [{"role": "user", "content": "other thread"}], "m", "other-session", cwd=str(other)
+    )
+    session_module.set_session_title("work-session", "Release checklist")
+    session_module.add_session_tag("work-session", "work")
+    session_module.set_session_title("other-session", "Release notes")
+    monkeypatch.chdir(work)
+
+    repl_with(monkeypatch, _agent(), [
+        "/sessions --search-content needle",
+        "/sessions --tag work",
+        "/sessions --tag work --here",
+        "/sessions --pinned",
+        "/sessions --tag",
+        "/sessions --unknown",
+        "quit",
+    ])
+
+    out = capsys.readouterr().out
+    assert "work-session" in out
+    assert "other-session" not in out
+    assert "No saved sessions match." in out
+    assert out.count("Usage: /sessions") == 2
+
+
+def test_repl_session_commands_require_a_saved_session(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+
+    repl_with(monkeypatch, _agent(), ["/rename New title", "/tag work", "/untag work", "quit"])
+
+    out = capsys.readouterr().out
+    assert out.count("No saved session. Use /save first.") == 3
+    assert "Unknown command" not in out
+
+
+def test_repl_session_metadata_errors_leave_the_archive_untouched(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(session_module, "SESSIONS_DIR", tmp_path)
+    session_module.save_session([{"role": "user", "content": "keep"}], "m", "saved")
+    path = tmp_path / "saved.json"
+    before = path.read_bytes()
+    agent = _agent()
+    agent.session_id = "saved"
+
+    repl_with(monkeypatch, agent, [
+        f"/rename {'x' * 121}",
+        "/tag bad,tag",
+        "/tag",
+        "/rename",
+        "quit",
+    ])
+
+    out = capsys.readouterr().out
+    assert "Could not rename the session" in out
+    assert "Could not update session tags" in out
+    assert "Usage: /tag TAG" in out and "Usage: /rename TITLE" in out
+    assert path.read_bytes() == before

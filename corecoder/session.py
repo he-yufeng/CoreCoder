@@ -206,12 +206,14 @@ def _write_session(
     title: str | None = None, preserve_title: bool = True,
     usage: SessionUsage | None = None, preserve_usage: bool = True,
     tags: tuple[str, ...] | None = None, preserve_tags: bool = True,
+    preserve_saved_at: bool = False,
 ) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
     existing: dict = {}
     if not create_only and (
-        preserve_pinned or preserve_title or preserve_tags or (preserve_usage and usage is None)
+        preserve_pinned or preserve_title or preserve_tags or preserve_saved_at
+        or (preserve_usage and usage is None)
     ):
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -219,6 +221,7 @@ def _write_session(
             loaded = {}
         if isinstance(loaded, dict):
             existing = loaded
+    saved_at = None
     if existing:
         if preserve_pinned and isinstance(existing.get("pinned_at"), str):
             pinned_at = existing["pinned_at"]
@@ -231,10 +234,12 @@ def _write_session(
             tags = _normalize_tags(existing.get("tags"))
         if preserve_usage and usage is None:
             usage = _parse_usage(existing.get("usage"))
+        if preserve_saved_at and isinstance(existing.get("saved_at"), str):
+            saved_at = existing["saved_at"]
     data = {
         "id": session_id,
         "model": model,
-        "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "saved_at": saved_at or time.strftime("%Y-%m-%d %H:%M:%S"),
         "messages": messages,
     }
     if cwd:
@@ -348,6 +353,96 @@ def fork_session(saved: SavedSession, before_turn: int) -> str:
 def delete_session(saved: SavedSession) -> None:
     """Remove the archive for a validated session record."""
     _session_path(saved.session_id).unlink()
+
+
+@dataclass(frozen=True)
+class PruneReport:
+    """Outcome of pruning old unpinned session archives offline."""
+
+    keep: int
+    matched: int
+    pinned: int
+    skipped: int
+    dry_run: bool
+    kept: tuple[str, ...]
+    removed: tuple[str, ...]
+    would_remove: tuple[str, ...]
+    failed: tuple[str, ...]
+
+    def to_payload(self) -> dict:
+        return {
+            "keep": self.keep,
+            "matched": self.matched,
+            "pinned": self.pinned,
+            "skipped": self.skipped,
+            "dry_run": self.dry_run,
+            "kept": list(self.kept),
+            "removed": list(self.removed),
+            "would_remove": list(self.would_remove),
+            "failed": list(self.failed),
+        }
+
+
+def prune_sessions(
+    keep: int, *, cwd: Path | None = None, tag: str | None = None,
+    dry_run: bool = False,
+) -> PruneReport:
+    """Delete oldest unpinned matching archives, keeping the newest ``keep``.
+
+    Pinned archives are never deleted and do not count toward ``keep``. ``cwd``
+    and ``tag`` restrict the match to the same records that ``--list-sessions``
+    would show. Unreadable archives are skipped and left untouched. A dry run
+    reports the same selection without deleting anything.
+    """
+    if keep < 0:
+        raise ValueError("keep must be zero or positive")
+    wanted_tag = _validate_session_tag(tag).casefold() if tag is not None else None
+    matched: list[SavedSession] = []
+    skipped = 0
+    for path in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
+        if path.stem != _normalize_session_id(path.stem):
+            skipped += 1
+            continue
+        try:
+            saved = read_session(path.stem)
+        except (ValueError, OSError):
+            skipped += 1
+            continue
+        if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
+            continue
+        if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
+            continue
+        matched.append(saved)
+
+    def recency(saved: SavedSession) -> tuple[str, str]:
+        return (saved.saved_at if saved.saved_at and saved.saved_at != "?" else "", saved.session_id)
+
+    pinned = [saved for saved in matched if saved.pinned_at is not None]
+    unpinned = sorted((saved for saved in matched if saved.pinned_at is None), key=recency, reverse=True)
+    kept_unpinned = unpinned[:keep]
+    doomed = list(reversed(unpinned[keep:]))
+    kept_ids = tuple(sorted(saved.session_id for saved in [*pinned, *kept_unpinned]))
+    would_remove = tuple(saved.session_id for saved in doomed)
+    if dry_run:
+        return PruneReport(
+            keep=keep, matched=len(matched), pinned=len(pinned), skipped=skipped,
+            dry_run=True, kept=kept_ids, removed=(), would_remove=would_remove, failed=(),
+        )
+
+    removed: list[str] = []
+    failed: list[str] = []
+    for saved in doomed:
+        try:
+            delete_session(saved)
+        except OSError:
+            failed.append(saved.session_id)
+        else:
+            removed.append(saved.session_id)
+    return PruneReport(
+        keep=keep, matched=len(matched), pinned=len(pinned), skipped=skipped,
+        dry_run=False, kept=kept_ids, removed=tuple(removed), would_remove=(),
+        failed=tuple(failed),
+    )
 
 
 def common_message_prefix(left: list[dict], right: list[dict]) -> int:
@@ -589,7 +684,7 @@ def set_session_pinned(session_id: str, pinned: bool) -> SavedSession:
     pinned_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) if pinned else None
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
-        pinned_at=pinned_at, preserve_pinned=False,
+        pinned_at=pinned_at, preserve_pinned=False, preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 
@@ -600,6 +695,7 @@ def set_session_title(session_id: str, title: str) -> SavedSession:
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
         pinned_at=saved.pinned_at, preserve_pinned=False, title=title, preserve_title=False,
+        preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 
@@ -619,7 +715,7 @@ def set_session_tags(session_id: str, tags: list[str] | tuple[str, ...]) -> Save
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
         pinned_at=saved.pinned_at, preserve_pinned=False, title=saved.title, preserve_title=False,
-        tags=tuple(clean), preserve_tags=False,
+        tags=tuple(clean), preserve_tags=False, preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 

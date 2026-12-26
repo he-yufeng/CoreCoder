@@ -110,6 +110,18 @@ def undo() -> str:
     return msg
 
 
+def discard(steps: int = 1) -> int:
+    """Drop up to steps newest checkpoints without touching any files."""
+    if steps < 1:
+        raise ValueError("steps must be positive")
+    _ensure_loaded()
+    removed = min(steps, len(_stack))
+    if removed:
+        del _stack[-removed:]
+        _save()
+    return removed
+
+
 def pending() -> int:
     _ensure_loaded()
     return len(_stack)

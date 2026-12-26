@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -33,6 +34,8 @@ class _MockWorkerState:
         self.batch_as_dict: bool = False
         self.empty_search: bool = False
         self.leak_other_project: bool = False
+        self.truncate_health: bool = False
+        self.timeline_is_error: bool = False
         self.expected_token: str | None = None
 
 
@@ -83,6 +86,16 @@ def _make_handler(state: _MockWorkerState):
                 return
 
             if parsed.path == "/api/health":
+                if state.truncate_health:
+                    payload = b'{"status": "ok"}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload) + 10))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 self._send_json(200, {"status": "ok", "version": "17.18.1"})
                 return
 
@@ -105,6 +118,7 @@ def _make_handler(state: _MockWorkerState):
                 if state.leak_other_project:
                     obs.append({"id": 999, "title": "Foreign secret", "project": "other-project"})
                     obs.append({"id": 998, "title": "Null project", "project": None})
+                    obs.append({"id": 997, "title": "Missing project"})
                     sessions.append({"id": "s2", "project": "other-project"})
                     prompts.append({"id": "p2", "project": "other-project"})
                 self._send_json(
@@ -130,6 +144,12 @@ def _make_handler(state: _MockWorkerState):
                 return
 
             if parsed.path == "/api/timeline":
+                if state.timeline_is_error:
+                    self._send_json(
+                        200,
+                        {"isError": True, "content": [{"type": "text", "text": "Observation #999 not found"}]},
+                    )
+                    return
                 qs = parse_qs(parsed.query, keep_blank_values=True)
                 anchor = (qs.get("anchor") or [""])[0]
                 query = (qs.get("query") or [""])[0]
@@ -140,7 +160,7 @@ def _make_handler(state: _MockWorkerState):
                         "content": [
                             {
                                 "type": "text",
-                                "text": f"Timeline ({label}):\n- #101 Auth decision\n- #102 Follow-up fix",
+                                "text": f"User Prompt #1\nTimeline ({label}):\n- #101 Auth decision\n- #102 Follow-up fix",
                             }
                         ]
                     },
@@ -253,10 +273,12 @@ def test_url_and_token_validation():
     with pytest.raises(ValueError, match="newline"):
         ClaudeMemClient(base_url="http://127.0.0.1:37777", token="bad\ntoken")
 
-    # Loopback aliases and explicit remote opt-in are accepted.
+    # Loopback aliases and explicit remote opt-in are accepted; credentialed non-loopback HTTP is refused.
     assert ClaudeMemClient(base_url="http://localhost:37777").hostname == "localhost"
     assert ClaudeMemClient(base_url="http://[::1]:37777").hostname == "::1"
-    assert ClaudeMemClient(base_url="https://mem.internal:37777", allow_remote=True).hostname == "mem.internal"
+    assert ClaudeMemClient(base_url="https://mem.internal:37777", allow_remote=True, token="tok").hostname == "mem.internal"
+    with pytest.raises(ValueError, match="https://"):
+        ClaudeMemClient(base_url="http://mem.internal:37777", allow_remote=True, token="tok")
 
 
 def test_routes_progressive_disclosure_and_invariants(mock_worker):
@@ -364,10 +386,12 @@ def test_project_isolation_fail_closed_and_read_filtering(mock_worker):
     batch_res = client.observations_batch([101], "proj-a")
     assert [o["id"] for o in batch_res] == [101]
 
-    # Tool with default_project still fails closed when explicit empty/whitespace project is passed.
+    # Tool with default_project locks against empty/whitespace AND mismatched cross-project overrides.
     tool = ClaudeMemTool(client=client, default_project="proj-a")
     err = tool.execute(action="search", query="auth", project="   ")
     assert err.startswith("Error:")
+    cross_err = tool.execute(action="search", query="auth", project="proj-b")
+    assert cross_err.startswith("Error:")
 
 
 def test_redaction_nested_unclosed_secrets_and_skip_empty(mock_worker):
@@ -419,17 +443,36 @@ def test_redaction_nested_unclosed_secrets_and_skip_empty(mock_worker):
     assert list(meta.keys()) == ["token_[REDACTED_KEY]"]
     assert meta["token_[REDACTED_KEY]"] == ["Bearer [REDACTED]", {"nested": "ok "}]
 
+    # Quoted < / > inside <private> attrs, oversized attr fail-closed, and O(N) performance.
+    assert redact_text('keep <private reason="x<y">PRIVATE</private> after') == "keep  after"
+    assert redact_text("keep <private title='a>b'>PRIVATE</private> end") == "keep  end"
+    assert "PRIVATE" not in redact_text('<private reason="' + "x" * 5000 + '">PRIVATE</private>')
+    assert redact_text('<private x="unclosed>SECRET') == ""
+    assert redact_text('keep <private x="unclosed>SECRET') == "keep "
+    t0 = time.monotonic()
+    malformed = '<private "' * 4500
+    assert redact_text(malformed) == malformed
+    assert time.monotonic() - t0 < 0.5
+
     base_url, state = mock_worker
     client = ClaudeMemClient(base_url=base_url)
 
+    # Save is disabled by default (opt-in only).
+    disabled = client.save("Important decision", "proj-a")
+    assert disabled["saved"] is False
+    assert disabled["skipped"] is True
+    assert state.requests == []
+
+    opt_in_client = ClaudeMemClient(base_url=base_url, allow_save=True)
+
     # Empty after redaction skips POST completely.
-    skipped = client.save("<PRIVATE>all secret</private> <private>unclosed", "proj-a")
+    skipped = opt_in_client.save("<PRIVATE>all secret</private> <private>unclosed", "proj-a")
     assert skipped["saved"] is False
     assert skipped["skipped"] is True
     assert state.requests == []
 
     # Save redacts text, title, and metadata before sending.
-    saved = client.save(
+    saved = opt_in_client.save(
         "Decided to use stdlib http.client with sk-test12345678 <private>secret</private>",
         "proj-a",
         title="Token ghp_1234567890abcdef decision <private>priv",
@@ -448,7 +491,7 @@ def test_redaction_nested_unclosed_secrets_and_skip_empty(mock_worker):
 
 def test_offline_redirect_oversized_and_error_degradation(mock_worker):
     base_url, state = mock_worker
-    client = ClaudeMemClient(base_url=base_url, max_response_bytes=256)
+    client = ClaudeMemClient(base_url=base_url, allow_save=True, max_response_bytes=256)
 
     for mode in ("redirect", "error500", "bad_json", "oversized"):
         state.mode = mode
@@ -459,9 +502,27 @@ def test_offline_redirect_oversized_and_error_degradation(mock_worker):
         assert client.observations_batch([1], "proj-a") == []
         assert client.save("keep note", "proj-a")["offline"] is True
 
+    state.mode = "normal"
+    state.truncate_health = True
+    assert client.health()["offline"] is True
+    state.truncate_health = False
+
+    state.timeline_is_error = True
+    tl_err = client.timeline(project="proj-a", anchor=999)
+    assert tl_err["ids"] == []
+    assert "not found" in tl_err["error"]
+    state.timeline_is_error = False
+
+    # Search routes obs_type vs bucket type.
+    state.requests.clear()
+    client.search("auth", "proj-a", obs_type="bugfix")
+    assert state.requests[-1]["query"]["obs_type"] == ["bugfix"]
+    client.search("auth", "proj-a", obs_type="sessions")
+    assert state.requests[-1]["query"]["type"] == ["sessions"]
+
     # Closed port degrades gracefully without raising.
     closed_url = f"http://127.0.0.1:{_unused_port()}"
-    offline_client = ClaudeMemClient(base_url=closed_url, timeout=0.5)
+    offline_client = ClaudeMemClient(base_url=closed_url, allow_save=True, timeout=0.5)
     assert offline_client.health()["offline"] is True
     recall = offline_client.recall("auth", "proj-a")
     assert recall["offline"] is True

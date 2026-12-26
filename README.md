@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 3.3k-line engine inside 7,722 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 3.5k-line engine inside 8,122 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-3266_LoC-blue)](article/00-index_EN.md)
+[![engine](https://img.shields.io/badge/engine-3474_LoC-blue)](article/00-index_EN.md)
 [![essays](https://img.shields.io/badge/source--reading-8_bilingual-orange)](article/00-index_EN.md)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~3,266 engine / 7,722 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~3,474 engine / 8,122 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ The nanoGPT column is there as a reference point: minimal, readable, but it teac
 
 I've always felt coding agents get talked about as if they were arcane. Strip a tool like Claude Code or Cursor all the way down and the core is a `while` loop wrapped around a large model, plus seven or eight tools that let it actually do things. The hard part was never the loop; it's everything the loop has to cope with once it meets the real world. CoreCoder is the minimal version that writes that core out honestly.
 
-The engine (loop, model interface, context, tools, sessions) is 3,266 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 32 files: 7,722 physical lines, 6,716 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
+The engine (loop, model interface, context, tools, sessions) is 3,474 lines once you drop blank lines and comments. Counting the outer CLI, config and packaging too, the whole package is 32 files: 8,122 physical lines, 7,090 net, every one short enough to read in a single sitting. The growth since the original 1,161-line snapshot went into visible features: plan mode, hooks and checkpoints, each documented below.
 
 And it really runs: reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and tells you the tokens and dollars a run burned whenever you ask. Anything that would mutate your disk or run a command stops for your consent first. The offline suite runs on Linux, macOS and Windows, with a separate opt-in live smoke test. But the point of it running isn't to become your daily driver. It runs so the walkthrough can't lie: a reference that shows how an agent works has to actually work.
 
@@ -104,7 +104,7 @@ corecoder/
 ├── agent.py        agent loop + parallel tool exec       266 lines   ← start here
 ├── llm.py          streaming client + retry + cost + budget 483 lines
 ├── context.py      context compaction and usage estimate  288 lines
-├── session.py      save / resume / fork / export / backup / restore / title / pin / tag / delete  1084 lines
+├── session.py      save / resume / fork / export / backup / restore / title / pin / tag / delete / prune  1180 lines
 ├── permissions.py  consent for mutating tools             173 lines
 ├── hooks.py        Pre/PostToolUse shell hooks             87 lines
 ├── shell.py        POSIX shell routing (Git Bash on Windows) 61 lines
@@ -114,11 +114,11 @@ corecoder/
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              70 lines
 ├── repomap.py      bounded file and symbol map for --repo-map 185 lines
-├── cli.py          REPL + slash commands + one-shot       1570 lines
+├── cli.py          REPL + slash commands + one-shot       1731 lines
 ├── config.py       saved provider defaults + env config   193 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
-├── checkpoints.py  /undo snapshot and restore              149 lines
+├── checkpoints.py  /undo snapshot and restore              161 lines
 ├── demo.py         offline end-to-end demo                 101 lines
 └── tools/
     ├── bash.py       shell + dangerous-command gate + cd  203 lines
@@ -129,14 +129,14 @@ corecoder/
     ├── write.py      file write                            48 lines
     ├── todo.py       agent-maintained task checklist       79 lines
     ├── agent.py      sub-agent teams + isolation         224 lines
-    ├── claude_mem.py opt-in Claude-Mem memory client     749 lines
+    ├── claude_mem.py opt-in Claude-Mem memory client       880 lines
     └── base.py       tool base class                       32 lines
 examples/
 ├── plan_hooks_demo.py  offline plan mode + hooks demo (no API key)
 └── multi_agent_demo.py  offline three-role parallel demo (no API key)
 ```
 
-Eight tools: `bash`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `todo_write` (a task checklist the agent maintains for itself), and `agent` (which spawns a sub-agent). Everything else is the CLI shell, config, and packaging wrapped around that engine core. If `~/.corecoder/mcp.json` exists, its MCP servers join the eight as extra `mcp__*` tools; the MCP section below covers it. Setting `CORECODER_CLAUDE_MEM=1` also enables the opt-in `claude_mem` tool for progressive-disclosure cross-session recall and redacted saves against a local Claude-Mem worker.
+Eight tools: `bash`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `todo_write` (a task checklist the agent maintains for itself), and `agent` (which spawns a sub-agent). Everything else is the CLI shell, config, and packaging wrapped around that engine core. If `~/.corecoder/mcp.json` exists, its MCP servers join the eight as extra `mcp__*` tools; the MCP section below covers it. Setting `CORECODER_CLAUDE_MEM=1` also enables the opt-in `claude_mem` tool for progressive cross-session recall and sanitized saves against a local Claude-Mem worker.
 
 ## A `while` loop is the whole agent
 
@@ -245,10 +245,13 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /undo            revert the most recent file change
 /undo 3          revert the last three file changes
 /checkpoints     list pending undo checkpoints newest first
+/checkpoints discard [N] drop pending checkpoints without reverting files
 /permissions     list tools saved with always-allow consent
 /revoke TOOL     remove a tool from the saved always-allow list
 /plan            toggle plan mode (read-only, then a plan to approve)
 /save  /sessions update or create the current save / list sessions
+/rename TITLE    set a searchable title on the saved session
+/tag TAG         add a tag to the saved session; /untag TAG removes it
 /pin  /unpin     pin or unpin the saved session
 /skills          list workspace skills (.corecoder/skills/<name>/SKILL.md)
 /skill <name>    preview a skill; add a task after the name to run it
@@ -274,7 +277,7 @@ corecoder --rename-session ID --title ""
 
 A title is local metadata, not another message. It can contain up to 120 printable characters on one line, and an empty title clears it. Renaming uses the same atomic save as the other session commands and preserves the messages, directory and pin. Saving the same archive again keeps its title, while a fork starts untitled. Titled records in the list and inspection JSON include a `title` field; untitled records keep their original shape. `--search-content` still searches only retained dialogue, not titles.
 
-Tag saved conversations locally with `corecoder --tag-session ID TAG` and remove one with `corecoder --untag-session ID TAG`. Tags are case-insensitively deduplicated, up to 20 per session, at most 32 printable characters with no commas, and changing them keeps the messages, title, pin and recorded usage. `--list-sessions --tag TAG` filters by one tag, the default text query also matches tags, and `--json` records gain a `tags` array only when tags exist; inspection and JSON dialogue export include the same array. Unknown tags exit 1 and malformed tags leave the archive untouched.
+Tag saved conversations locally with `corecoder --tag-session ID TAG` and remove one with `corecoder --untag-session ID TAG`. Tags are case-insensitively deduplicated, up to 20 per session, at most 32 printable characters with no commas, and changing them keeps the messages, title, pin and recorded usage. `--list-sessions --tag TAG` filters by one tag, the default text query also matches tags, and `--json` records gain a `tags` array only when tags exist; inspection and JSON dialogue export include the same array. Unknown tags exit 1 and malformed tags leave the archive untouched. Inside the REPL, use `/save` first and then `/rename TITLE`, `/tag TAG` or `/untag TAG` on the saved session; `/sessions` accepts a query and the same `--here`, `--pinned`, `--tag TAG` and `--search-content` filters, without calling the model.
 
 If you remember a line from later in the conversation, use `corecoder --list-sessions "release checklist" --search-content`. This searches the user and assistant text still in each save, not tool output, hidden fields or generated summaries. It lists up to 20 matching saves with the first retained user prompt as a short preview, not the matching message. It works offline and combines with `--here` and `--json`.
 
@@ -283,6 +286,8 @@ For scripts, add `--json` to `--list-sessions`. The command writes an array of `
 Keep an important conversation ahead of the recent files with `corecoder --pin-session ID`. Pinned sessions sort first, and `corecoder --list-sessions --pinned` shows only those saves without changing the JSON record shape. Inside the REPL, save first and then use `/pin`; `/sessions --pinned` filters the same list and `/unpin` removes the marker. Saving the same archive again preserves its pin, while a fork starts unpinned. Use `corecoder --unpin-session ID` for the offline CLI equivalent.
 
 To remove a saved conversation you no longer need, run `corecoder --delete-session ID`. The command checks the archive first and removes only that session's file under `~/.corecoder/sessions`; a missing or unreadable archive exits 1 without deleting anything, and other saves and undo checkpoints are untouched. It works offline and needs no API key.
+
+To trim a growing history, run `corecoder --prune-sessions KEEP`. It deletes the oldest unpinned saves and keeps the newest KEEP unpinned matches; pinned archives are never deleted and do not count toward KEEP. `--dry-run` prints what would be removed without deleting, `--here` and `--tag TAG` limit the match, and `--json` returns the matched, kept, removed and failed IDs. Unreadable archives are reported and left untouched, and the command prints no message previews or text.
 
 When you switch between checkouts, run `corecoder --list-sessions --here` or type `/sessions --here` inside CoreCoder. `/save` records the directory where you started the REPL, not the last directory a shell tool visited. `--here` matches that exact directory before taking the first 20 results, and works with a search query and `--json`. Older saves without a directory still appear in the unfiltered list. Forks keep the original directory, and resuming a session never changes your working directory.
 
@@ -325,6 +330,8 @@ Can't remember which saved branch you want to resume? Run `corecoder --compare-s
 Session IDs are sanitized to safe characters before they become filenames, every archive lands under `~/.corecoder/sessions`, and a malicious session name can't traverse out. Undo history persists the same way: checkpoints land in `~/.corecoder/checkpoints.json`, so `/undo` still reaches back after a restart. Run `/checkpoints` to see pending undo entries newest first, whether each will restore prior contents or remove a created file, and whether the file was modified since the edit or is now missing. Use `/undo` for the top entry or `/undo N` for the last N; a conflict stops that batch and keeps the remaining checkpoints. Each checkpoint also records the bytes the edit produced; if the file changed again by hand or through bash, `/undo` keeps the newer work and the checkpoint instead of overwriting it. The cost estimate behind `/tokens` reads a built-in price table, and `~/.corecoder/pricing.json` overrides any entry in it, so a new model or a moved price lands without waiting for a release.
 
 To check or recover pending undo checkpoints without entering the REPL, run `corecoder --list-checkpoints` and `corecoder --undo-checkpoints N`. The list shows the same entries as `/checkpoints` without printing file contents; add `--json` to get an array of `index`, `path`, `action` and `state` records. `--undo-checkpoints N` restores up to N checkpoints with the same conflict protection as `/undo N`: if the newest checkpoint cannot be reverted because the file changed after the edit, it stops, keeps the checkpoint, and exits 1. Both commands work offline, need no API key, and leave saved sessions untouched.
+
+To drop pending checkpoints without reverting files, run `corecoder --discard-checkpoints N`. It removes up to N newest entries from the stored stack and never touches the files those checkpoints describe, so a conflicted entry that blocks `/undo` can be cleared once you decide to keep the newer bytes. The count must be between 1 and 100; an empty stack prints `Nothing to discard.` and exits 0. Inside the REPL, `/checkpoints discard [N]` does the same without calling the model.
 
 To diagnose a local setup before spending a request, run `corecoder --doctor` or `corecoder --doctor --json`. It reports the effective model and provider, whether an API key is present, the base URL with credentials, query and fragment removed, the `.env` location, `CORECODER.md`, workspace skills, hook counts, statically parsed MCP server entries, session count and pending checkpoints. It never prints key values, header values, env values or file contents, never runs hooks or starts MCP servers, and never contacts a provider. Malformed local configuration makes it exit 1; a missing API key is only a warning.
 
