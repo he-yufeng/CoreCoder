@@ -53,6 +53,7 @@ from .session import (
     fork_session,
     latest_session_id,
     list_sessions,
+    prune_sessions,
     read_session,
     remove_session_tag,
     reset_usage,
@@ -120,6 +121,10 @@ def _parse_args():
     sessions.add_argument("--tag-session", nargs=2, metavar=("ID", "TAG"), help="Add a tag to a saved session offline")
     sessions.add_argument("--untag-session", nargs=2, metavar=("ID", "TAG"), help="Remove a tag from a saved session offline")
     sessions.add_argument("--delete-session", metavar="ID", help="Delete a saved session archive offline")
+    sessions.add_argument(
+        "--prune-sessions", type=int, metavar="KEEP",
+        help="Delete the oldest unpinned saved sessions, keeping the newest KEEP matching sessions offline",
+    )
     sessions.add_argument("--list-checkpoints", action="store_true", help="List pending undo checkpoints offline")
     sessions.add_argument("--undo-checkpoints", type=int, metavar="N", help="Restore up to N pending undo checkpoints offline")
     sessions.add_argument("--doctor", action="store_true", help="Check local configuration and workspace setup offline")
@@ -139,8 +144,9 @@ def _parse_args():
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
-    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
-    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
+    p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
+    p.add_argument("--here", action="store_true", help="Limit --list-sessions, --prune-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue to this directory")
+    p.add_argument("--dry-run", action="store_true", help="With --prune-sessions, show what would be deleted without deleting")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
@@ -171,7 +177,7 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.tag is not None and args.list_sessions is None:
+    if args.tag is not None and args.list_sessions is None and args.prune_sessions is None:
         p.error("--tag requires --list-sessions")
     if args.tag is not None:
         args.tag = args.tag.strip()
@@ -179,8 +185,8 @@ def _parse_args():
             p.error("--tag must be a printable tag of at most 32 characters with no commas")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions or --prompt")
+    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -207,11 +213,16 @@ def _parse_args():
             p.error(f"--revoke-tool: {exc}")
     if args.undo_checkpoints is not None and not 1 <= args.undo_checkpoints <= 100:
         p.error("--undo-checkpoints must be between 1 and 100")
+    if args.prune_sessions is not None and args.prune_sessions < 0:
+        p.error("--prune-sessions must be zero or positive")
+    if args.dry_run and args.prune_sessions is None:
+        p.error("--dry-run requires --prune-sessions")
     if (
-        args.here and args.list_sessions is None and args.export_all_sessions is None
-        and args.backup_sessions is None and not args.usage_report and not args.continue_session
+        args.here and args.list_sessions is None and args.prune_sessions is None
+        and args.export_all_sessions is None and args.backup_sessions is None
+        and not args.usage_report and not args.continue_session
     ):
-        p.error("--here requires --list-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue")
+        p.error("--here requires --list-sessions, --prune-sessions, --export-all-sessions, --backup-sessions, --usage-report or --continue")
     if args.continue_session and args.resume is not None:
         p.error("--continue cannot be combined with --resume")
     if args.continue_session and args.demo:
@@ -248,6 +259,7 @@ def _parse_args():
             ("--tag-session", args.tag_session is not None),
             ("--untag-session", args.untag_session is not None),
             ("--delete-session", args.delete_session is not None),
+            ("--prune-sessions", args.prune_sessions is not None),
             ("--list-checkpoints", args.list_checkpoints),
             ("--undo-checkpoints", args.undo_checkpoints is not None),
             ("--doctor", args.doctor),
@@ -783,6 +795,44 @@ def main():
             err_console.print("Could not delete the session file.", style="red")
             raise SystemExit(1) from None
         console.print(f"Deleted session: {saved.session_id}", markup=False)
+        return
+
+    if args.prune_sessions is not None:
+        try:
+            report = prune_sessions(
+                args.prune_sessions,
+                cwd=Path.cwd() if args.here else None,
+                tag=args.tag,
+                dry_run=args.dry_run,
+            )
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
+        if args.json:
+            print(json.dumps(report.to_payload()))
+        else:
+            removals = report.would_remove if report.dry_run else report.removed
+            if not removals:
+                verb = "would be pruned" if report.dry_run else "pruned"
+                console.print(f"No saved sessions {verb}.", style="dim")
+            else:
+                label = "Would delete" if report.dry_run else "Deleted"
+                console.print(
+                    f"{label} {len(removals)} saved session(s), keeping newest {report.keep} unpinned "
+                    f"and {report.pinned} pinned:",
+                    markup=False,
+                )
+                for session_id in removals:
+                    console.print(f"  {session_id}", markup=False)
+            if report.skipped:
+                console.print(f"Skipped {report.skipped} unreadable session file(s).", style="dim")
+        if report.failed:
+            err_console.print(
+                f"Could not delete {len(report.failed)} session file(s): {', '.join(report.failed)}",
+                style="red",
+                markup=False,
+            )
+            raise SystemExit(1)
         return
 
     if args.list_sessions is not None:

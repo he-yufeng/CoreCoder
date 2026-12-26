@@ -355,6 +355,96 @@ def delete_session(saved: SavedSession) -> None:
     _session_path(saved.session_id).unlink()
 
 
+@dataclass(frozen=True)
+class PruneReport:
+    """Outcome of pruning old unpinned session archives offline."""
+
+    keep: int
+    matched: int
+    pinned: int
+    skipped: int
+    dry_run: bool
+    kept: tuple[str, ...]
+    removed: tuple[str, ...]
+    would_remove: tuple[str, ...]
+    failed: tuple[str, ...]
+
+    def to_payload(self) -> dict:
+        return {
+            "keep": self.keep,
+            "matched": self.matched,
+            "pinned": self.pinned,
+            "skipped": self.skipped,
+            "dry_run": self.dry_run,
+            "kept": list(self.kept),
+            "removed": list(self.removed),
+            "would_remove": list(self.would_remove),
+            "failed": list(self.failed),
+        }
+
+
+def prune_sessions(
+    keep: int, *, cwd: Path | None = None, tag: str | None = None,
+    dry_run: bool = False,
+) -> PruneReport:
+    """Delete oldest unpinned matching archives, keeping the newest ``keep``.
+
+    Pinned archives are never deleted and do not count toward ``keep``. ``cwd``
+    and ``tag`` restrict the match to the same records that ``--list-sessions``
+    would show. Unreadable archives are skipped and left untouched. A dry run
+    reports the same selection without deleting anything.
+    """
+    if keep < 0:
+        raise ValueError("keep must be zero or positive")
+    wanted_tag = _validate_session_tag(tag).casefold() if tag is not None else None
+    matched: list[SavedSession] = []
+    skipped = 0
+    for path in sorted(SESSIONS_DIR.glob("*.json"), reverse=True):
+        if path.stem != _normalize_session_id(path.stem):
+            skipped += 1
+            continue
+        try:
+            saved = read_session(path.stem)
+        except (ValueError, OSError):
+            skipped += 1
+            continue
+        if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
+            continue
+        if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
+            continue
+        matched.append(saved)
+
+    def recency(saved: SavedSession) -> tuple[str, str]:
+        return (saved.saved_at if saved.saved_at and saved.saved_at != "?" else "", saved.session_id)
+
+    pinned = [saved for saved in matched if saved.pinned_at is not None]
+    unpinned = sorted((saved for saved in matched if saved.pinned_at is None), key=recency, reverse=True)
+    kept_unpinned = unpinned[:keep]
+    doomed = list(reversed(unpinned[keep:]))
+    kept_ids = tuple(sorted(saved.session_id for saved in [*pinned, *kept_unpinned]))
+    would_remove = tuple(saved.session_id for saved in doomed)
+    if dry_run:
+        return PruneReport(
+            keep=keep, matched=len(matched), pinned=len(pinned), skipped=skipped,
+            dry_run=True, kept=kept_ids, removed=(), would_remove=would_remove, failed=(),
+        )
+
+    removed: list[str] = []
+    failed: list[str] = []
+    for saved in doomed:
+        try:
+            delete_session(saved)
+        except OSError:
+            failed.append(saved.session_id)
+        else:
+            removed.append(saved.session_id)
+    return PruneReport(
+        keep=keep, matched=len(matched), pinned=len(pinned), skipped=skipped,
+        dry_run=False, kept=kept_ids, removed=tuple(removed), would_remove=(),
+        failed=tuple(failed),
+    )
+
+
 def common_message_prefix(left: list[dict], right: list[dict]) -> int:
     for index, (left_message, right_message) in enumerate(zip(left, right)):
         if json.dumps(left_message, sort_keys=True) != json.dumps(right_message, sort_keys=True):
