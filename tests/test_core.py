@@ -172,6 +172,50 @@ def test_context_compress():
     assert len(msgs) < 40  # should be compressed
 
 
+def _long_result(call_id: str, marker: str, lines: int = 200) -> dict:
+    body = "\n".join(f"{i} {marker} some file content" for i in range(1, lines + 1))
+    return {"role": "tool", "tool_call_id": call_id, "content": body}
+
+
+def test_compress_leaves_unread_tool_results_whole():
+    """Past 50% only results the model has already read are snipped, not the ones
+    it is about to see for the first time."""
+    msgs = [
+        {"role": "user", "content": "compare a.py and b.py"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c0"}]},
+        _long_result("c0", "old"),
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}, {"id": "c2"}]},
+        _long_result("c1", "a.py"),
+        _long_result("c2", "b.py"),
+    ]
+    used = estimate_tokens(msgs)
+    ctx = ContextManager(max_tokens=int(used / 0.6))
+    assert ctx.maybe_compress(msgs, None) is True
+    assert "snipped to save context" in msgs[2]["content"]
+    assert "100 a.py some file content" in msgs[4]["content"]
+    assert "100 b.py some file content" in msgs[5]["content"]
+
+    # one round later they have been read, so they are fair game
+    msgs.append({"role": "assistant", "content": None, "tool_calls": [{"id": "c3"}]})
+    msgs.append(_long_result("c3", "c.py", lines=250))
+    ctx.maybe_compress(msgs, None)
+    assert "snipped to save context" in msgs[4]["content"]
+    assert "100 c.py some file content" in msgs[7]["content"]
+
+
+def test_compress_snips_unread_results_that_would_overflow():
+    """A result too big for the window is still cut, and no turn is dropped for it."""
+    msgs = [
+        {"role": "user", "content": "read big.log"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1"}]},
+        _long_result("c1", "big.log", lines=2000),
+    ]
+    ctx = ContextManager(max_tokens=int(estimate_tokens(msgs) / 0.95))
+    assert ctx.maybe_compress(msgs, None) is True
+    assert "snipped to save context" in msgs[2]["content"]
+    assert msgs[0]["content"] == "read big.log"
+
+
 def test_safe_split_never_orphans_a_tool_message():
     """The kept tail must not begin with a 'tool' message - it would be severed
     from the assistant tool_calls that produced it, which the API rejects."""
