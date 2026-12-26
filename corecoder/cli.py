@@ -1330,6 +1330,39 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                 continue
             console.print(f"{'Pinned' if user_input == '/pin' else 'Unpinned'} session: {session_id}", markup=False)
             continue
+        if user_input == "/rename" or user_input.startswith("/rename "):
+            if session_id is None:
+                console.print("[dim]No saved session. Use /save first.[/dim]")
+                continue
+            title = user_input[len("/rename"):].strip()
+            if not title:
+                console.print("[yellow]Usage: /rename TITLE[/yellow]")
+                continue
+            try:
+                saved = set_session_title(session_id, title)
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]Could not rename the session: {exc}[/red]", markup=False)
+                continue
+            console.print(f"Renamed session {session_id}: {saved.title}", markup=False)
+            continue
+        if user_input in ("/tag", "/untag") or user_input.startswith(("/tag ", "/untag ")):
+            if session_id is None:
+                console.print("[dim]No saved session. Use /save first.[/dim]")
+                continue
+            adding = user_input.startswith("/tag")
+            command = "/tag" if adding else "/untag"
+            tag = user_input[len(command):].strip()
+            if not tag:
+                console.print(f"[yellow]Usage: {command} TAG[/yellow]")
+                continue
+            try:
+                saved = add_session_tag(session_id, tag) if adding else remove_session_tag(session_id, tag)
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]Could not update session tags: {exc}[/red]", markup=False)
+                continue
+            tags = ", ".join(saved.tags) if saved.tags else "(none)"
+            console.print(f"Session tags: {tags}", markup=False)
+            continue
         if user_input == "/diff":
             from .tools.edit import _changed_files
             if not _changed_files:
@@ -1401,13 +1434,44 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
                     continue
             _undo_pending_checkpoints(steps)
             continue
-        if user_input in (
-            "/sessions", "/sessions --here", "/sessions --pinned",
-            "/sessions --here --pinned", "/sessions --pinned --here",
-        ):
+        if user_input == "/sessions" or user_input.startswith("/sessions "):
+            args = user_input.split()[1:]
+            here = pinned = search_content = False
+            tag = None
+            query = []
+            index = 0
+            valid = True
+            while index < len(args):
+                arg = args[index]
+                if arg == "--here":
+                    here = True
+                elif arg == "--pinned":
+                    pinned = True
+                elif arg == "--search-content":
+                    search_content = True
+                elif arg == "--tag":
+                    index += 1
+                    if index >= len(args) or args[index].startswith("--"):
+                        valid = False
+                        break
+                    tag = args[index]
+                elif arg.startswith("--"):
+                    valid = False
+                    break
+                else:
+                    query.append(arg)
+                index += 1
+            if not valid or (search_content and not query):
+                console.print(
+                    "[yellow]Usage: /sessions [QUERY] [--here] [--pinned] [--tag TAG] [--search-content][/yellow]"
+                )
+                continue
             _show_sessions(
-                cwd=cwd if "--here" in user_input else None,
-                pinned="--pinned" in user_input,
+                " ".join(query),
+                cwd=cwd if here else None,
+                search_content=search_content,
+                pinned=pinned,
+                tag=tag,
             )
             continue
         if user_input == "/mcp" or user_input.startswith("/mcp "):
@@ -1550,8 +1614,10 @@ def _show_help():
         "  /revoke TOOL   Remove a tool from the saved always-allow list\n"
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
+        "  /rename TITLE  Set a searchable title on the saved session\n"
+        "  /tag TAG       Add a tag to the saved session; /untag TAG removes it\n"
         "  /pin           Pin the saved session; /unpin removes the pin\n"
-        "  /sessions      List saved sessions; filter with --here or --pinned\n"
+        "  /sessions [QUERY] List saved sessions; filters: --here, --pinned, --tag TAG, --search-content\n"
         "  /skills        List workspace skills (.corecoder/skills/<name>/SKILL.md)\n"
         "  /skill <name>  Preview a skill; add a task after the name to run it\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"

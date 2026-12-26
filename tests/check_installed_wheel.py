@@ -819,6 +819,8 @@ def main():
                     str(checkout / "tests/test_repl.py") + "::test_skill_with_a_task_runs_through_the_ordinary_chat_entry",
                     str(checkout / "tests/test_repl.py") + "::test_checkpoints_lists_pending_without_touching_the_model",
                     str(checkout / "tests/test_repl.py") + "::test_undo_accepts_count_and_stops_at_conflict",
+                    str(checkout / "tests/test_repl.py") + "::test_repl_renames_and_tags_the_saved_session",
+                    str(checkout / "tests/test_repl.py") + "::test_repl_sessions_filters_by_content_tag_and_here",
                     str(checkout / "tests/test_checkpoints.py") + "::test_pending_entries_report_newest_first_action_and_state",
                     str(checkout / "tests/test_session.py") + "::test_failed_save_preserves_the_last_complete_session",
                     str(checkout / "tests/test_session.py") + "::test_successful_save_replaces_the_complete_session",
