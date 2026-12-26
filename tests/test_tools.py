@@ -3,6 +3,9 @@
 import os
 import sys
 
+import pytest
+
+from corecoder.shell import run_shell
 from corecoder.tools import ALL_TOOLS
 from tests.conftest import get_tool
 
@@ -170,6 +173,38 @@ def test_bash_cwd_ignores_separators_inside_quotes(tmp_path):
         bash_mod._local.cwd = saved
         bash_mod._update_cwd('echo "x; cd a"', saved)
         assert bash_mod._local.cwd == saved
+    finally:
+        bash_mod._local.cwd = saved
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("mkdir -p app\ncd app", "app"),
+        ("cd app\ncd src", "app/src"),
+        ("cd app\n\nls", "app"),
+        ("# don't build yet\ncd app  # it's here\ncd src", "app/src"),
+        ('echo "# notes" > README.md\ncd app', "app"),
+        ("cat > run.sh <<'EOF'\ncd app\nEOF\nls", None),
+        ("cat > note.txt <<EOF && cd app\ndon't\nEOF\ncd src", "app/src"),
+        ('echo "one\ncd app"', None),
+        ("(\n  cd app\n  ls\n)", None),
+    ],
+)
+def test_bash_cwd_tracks_cd_in_multi_line_commands(tmp_path, command, expected):
+    """A newline ends a statement just like `;`, but not inside quotes, comments
+    or a heredoc. The next command must start where the shell really ended up."""
+    import corecoder.tools.bash as bash_mod
+
+    (tmp_path / "app" / "src").mkdir(parents=True)
+    saved = getattr(bash_mod._local, "cwd", None)
+    try:
+        bash_mod._local.cwd = str(tmp_path)
+        assert "[exit code" not in get_tool("bash").execute(command=command)
+        assert bash_mod._local.cwd == os.path.normpath(str(tmp_path / (expected or ".")))
+        # and the shell itself agrees (names only: Git Bash spells drives its own way)
+        real = run_shell(f"{command}\npwd", cwd=tmp_path, capture_output=True, text=True).stdout.splitlines()[-1]
+        assert os.path.basename(real) == os.path.basename(bash_mod._local.cwd)
     finally:
         bash_mod._local.cwd = saved
 
