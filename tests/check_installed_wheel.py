@@ -810,6 +810,7 @@ def main():
                     str(checkout / "tests/test_mcp_resources.py"),
                     str(checkout / "tests/test_session_lifecycle.py"),
                     str(checkout / "tests/test_session_continue_cli.py"),
+                    str(checkout / "tests/test_session_prune.py"),
                     str(checkout / "tests/test_budget.py"),
                     str(checkout / "tests/test_multi_agent.py"),
                     str(checkout / "tests/test_instructions.py"),
