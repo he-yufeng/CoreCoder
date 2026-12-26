@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.6k 行引擎、整包 6966 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.6k 行引擎、整包 7038 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-2569_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-2575_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2569 行 / 整包 6966 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2575 行 / 整包 7038 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ nanoGPT 那一列是拿来对照的：它最小、可读，但教的是训一个
 
 我一直觉得 coding agent 被讲得太玄了。把 Claude Code、Cursor 这类工具扒到底，核心是一个 while 循环套着一个大模型，外加七八个让它能真正动手的工具。难的从来不是这个循环，而是循环跑进真实世界以后要兜的那些底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2569 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 6966 行、净 6019 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2575 行。连最外层的 CLI、配置、打包一起算，整个包 31 个文件、物理 7038 行、净 6091 行，每个文件都短到能一口气读完。自 1161 行快照之后的增长都花在了看得见的功能上：plan mode、hooks、checkpoints，下文各有交代。
 
 它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能随时把这趟烧掉的 token 和美元数报给你。任何要动你磁盘、要跑命令的调用，都会先停下来等你点头。离线测试在 Linux、macOS 和 Windows 上都会跑，真实 API 冒烟则按需开启。但能跑不是为了劝你拿去日用，而是为了让这份「注释」不撒谎：一个解释 agent 怎么运作的范例，自己得真能运作。
 
@@ -104,7 +104,7 @@ corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       266 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   483 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除  1084 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除  1090 行
 ├── permissions.py  改动类工具的用户授权               173 行
 ├── hooks.py        工具调用前后的用户 shell 钩子        87 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
@@ -115,7 +115,7 @@ corecoder/
 ├── skills.py       工作区 SKILL.md 读取                70 行
 ├── repomap.py      有界文件与符号地图（--repo-map）      185 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1570 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1636 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── checkpoints.py  /undo 快照与回滚                     149 行
@@ -248,6 +248,8 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /revoke TOOL     从已保存的「一直允许」列表移除一个工具
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
 /save  /sessions 更新当前存档（首次创建）/ 列出会话
+/rename TITLE    给当前已保存会话设置可搜索的标题
+/tag TAG         给当前已保存会话加标签；/untag TAG 移除标签
 /pin  /unpin     置顶 / 取消置顶当前已保存会话
 /skills          列出工作区技能（.corecoder/skills/<名字>/SKILL.md）
 /skill <名字>    预览技能；名字后面接任务则带着技能执行
@@ -273,7 +275,7 @@ corecoder --rename-session ID --title ""
 
 标题只是本地元数据，不会变成一条消息。标题最长 120 个可打印字符，只能占一行，传空标题就清除。改名沿用其他会话命令的原子保存，正文、目录和置顶标记都保留。再次保存同一份存档会保留标题，新建会话分支默认不带标题。有标题的清单和检查 JSON 会多出 `title` 字段，没标题的记录仍保持原来的字段形状。`--search-content` 仍然只查保留的正文，不查标题。
 
-给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--list-sessions --tag TAG` 按单个标签筛选，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。
+给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--list-sessions --tag TAG` 按单个标签筛选，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。交互界面里先 `/save`，再用 `/rename TITLE`、`/tag TAG`、`/untag TAG` 改当前已保存会话；`/sessions` 支持查询词以及 `--here`、`--pinned`、`--tag TAG`、`--search-content` 筛选，全程不调用模型。
 
 只记得对话后面的一句话时，用 `corecoder --list-sessions "发布检查" --search-content`。它查存档里仍保留的用户和助手正文，不查工具输出、隐藏字段或自动摘要。最多列出 20 条，预览取第一条仍保留的用户消息，不输出命中正文。这条命令可离线运行，也可以和 `--here`、`--json` 一起用。
 
