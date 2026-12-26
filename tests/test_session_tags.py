@@ -34,7 +34,7 @@ def test_tag_and_untag_round_trip_preserves_session_data(monkeypatch, capsys, is
 
     after = json.loads((isolated_sessions / "tagged.json").read_text(encoding="utf-8"))
     assert after["tags"] == ["Release"]
-    for key in ("id", "model", "messages", "cwd", "title", "pinned_at"):
+    for key in ("id", "model", "messages", "cwd", "title", "pinned_at", "saved_at"):
         assert after[key] == before[key]
 
     monkeypatch.setattr(sys, "argv", ["corecoder", "--tag-session", "tagged", "release"])
@@ -60,6 +60,7 @@ def test_tag_and_untag_round_trip_preserves_session_data(monkeypatch, capsys, is
     assert "tags" not in final
     assert final["messages"] == before["messages"]
     assert final["title"] == "Release checklist" and final["pinned_at"] == before["pinned_at"]
+    assert final["saved_at"] == before["saved_at"]
 
 
 def test_list_sessions_tag_filter_and_tag_search(monkeypatch, capsys, isolated_sessions):

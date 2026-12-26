@@ -206,12 +206,14 @@ def _write_session(
     title: str | None = None, preserve_title: bool = True,
     usage: SessionUsage | None = None, preserve_usage: bool = True,
     tags: tuple[str, ...] | None = None, preserve_tags: bool = True,
+    preserve_saved_at: bool = False,
 ) -> str:
     SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSIONS_DIR.resolve() / f"{session_id}.json" if create_only else _session_path(session_id)
     existing: dict = {}
     if not create_only and (
-        preserve_pinned or preserve_title or preserve_tags or (preserve_usage and usage is None)
+        preserve_pinned or preserve_title or preserve_tags or preserve_saved_at
+        or (preserve_usage and usage is None)
     ):
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -219,6 +221,7 @@ def _write_session(
             loaded = {}
         if isinstance(loaded, dict):
             existing = loaded
+    saved_at = None
     if existing:
         if preserve_pinned and isinstance(existing.get("pinned_at"), str):
             pinned_at = existing["pinned_at"]
@@ -231,10 +234,12 @@ def _write_session(
             tags = _normalize_tags(existing.get("tags"))
         if preserve_usage and usage is None:
             usage = _parse_usage(existing.get("usage"))
+        if preserve_saved_at and isinstance(existing.get("saved_at"), str):
+            saved_at = existing["saved_at"]
     data = {
         "id": session_id,
         "model": model,
-        "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "saved_at": saved_at or time.strftime("%Y-%m-%d %H:%M:%S"),
         "messages": messages,
     }
     if cwd:
@@ -589,7 +594,7 @@ def set_session_pinned(session_id: str, pinned: bool) -> SavedSession:
     pinned_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) if pinned else None
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
-        pinned_at=pinned_at, preserve_pinned=False,
+        pinned_at=pinned_at, preserve_pinned=False, preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 
@@ -600,6 +605,7 @@ def set_session_title(session_id: str, title: str) -> SavedSession:
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
         pinned_at=saved.pinned_at, preserve_pinned=False, title=title, preserve_title=False,
+        preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 
@@ -619,7 +625,7 @@ def set_session_tags(session_id: str, tags: list[str] | tuple[str, ...]) -> Save
     _write_session(
         saved.messages, saved.model, saved.session_id, create_only=False, cwd=saved.cwd,
         pinned_at=saved.pinned_at, preserve_pinned=False, title=saved.title, preserve_title=False,
-        tags=tuple(clean), preserve_tags=False,
+        tags=tuple(clean), preserve_tags=False, preserve_saved_at=True,
     )
     return read_session(saved.session_id)
 
