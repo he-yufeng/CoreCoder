@@ -69,6 +69,7 @@ from .session import (
     usage_by_project,
     usage_snapshot,
 )
+from .skills import SkillError, compose_skill_prompt
 from .tools import ALL_TOOLS, load_claude_mem_tools
 
 console = Console()
@@ -92,6 +93,13 @@ def _parse_args():
         default=[],
         metavar="TOOL",
         help="With -p, approve only this tool without prompting; repeat for multiple tools",
+    )
+    p.add_argument(
+        "--skill",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="With -p, prepend a named workspace skill to the prompt; repeat for multiple skills",
     )
     p.add_argument("--demo", action="store_true", help="Run the offline scripted demo (no API key needed)")
     p.add_argument("--repo-map", action="store_true", help="Add a bounded repository file and Python symbol map to the system prompt")
@@ -162,6 +170,8 @@ def _parse_args():
         p.error("--allow-tool requires --prompt")
     if args.allow_tool and args.yes:
         p.error("--allow-tool cannot be combined with --yes")
+    if args.skill and args.prompt is None:
+        p.error("--skill requires --prompt")
     if (args.rename_session is None) != (args.title is None):
         p.error("--rename-session and --title must be used together")
     if args.context and args.inspect_session is None:
@@ -1084,6 +1094,20 @@ def main():
     else:
         project_instructions = _project_instructions_or_exit()
 
+    message = args.prompt
+    if args.skill:
+        try:
+            message = compose_skill_prompt(Path.cwd(), args.skill, args.prompt)
+        except SkillError as exc:
+            if json_output:
+                print(json.dumps(
+                    _one_shot_error_payload(args.prompt, f"Skill error: {exc}", model=config.model),
+                    ensure_ascii=False,
+                ))
+                raise SystemExit(1) from None
+            err_console.print(f"Skill error: {exc}", style="red", markup=False)
+            raise SystemExit(1) from None
+
     if not config.api_key:
         if json_output:
             print(json.dumps(_one_shot_error_payload(
@@ -1157,10 +1181,10 @@ def main():
 
     # one-shot mode
     if args.prompt is not None:
-        if json_output:
-            _run_once(agent, args.prompt, json_output=True)
-        else:
-            _run_once(agent, args.prompt)
+        options = {"json_output": True} if json_output else {}
+        if message != args.prompt:
+            options["message"] = message
+        _run_once(agent, args.prompt, **options)
         return
 
     # interactive REPL
@@ -1213,8 +1237,9 @@ def _one_shot_payload(
     }
 
 
-def _run_once(agent: Agent, prompt: str, *, json_output: bool = False):
+def _run_once(agent: Agent, prompt: str, *, json_output: bool = False, message: str | None = None):
     """Non-interactive: run one prompt and exit."""
+    incoming = prompt if message is None else message
     perm = agent.permission
     if not json_output and perm is not None and perm.ask is None and not perm.allow_all:
         console.print("[dim]one-shot mode: mutating tools are refused unless granted by --allow-tool or --yes[/dim]")
@@ -1236,7 +1261,7 @@ def _run_once(agent: Agent, prompt: str, *, json_output: bool = False):
 
     if json_output:
         try:
-            text = agent.chat(prompt, on_tool=on_tool)
+            text = agent.chat(incoming, on_tool=on_tool)
         except KeyboardInterrupt:
             print(json.dumps(_one_shot_payload(
                 agent, prompt, "", error="Interrupted.", tool_calls=tool_calls,
@@ -1257,7 +1282,7 @@ def _run_once(agent: Agent, prompt: str, *, json_output: bool = False):
         return
 
     try:
-        agent.chat(prompt, on_token=on_token, on_tool=on_tool, on_reasoning=on_reasoning)
+        agent.chat(incoming, on_token=on_token, on_tool=on_tool, on_reasoning=on_reasoning)
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted.[/yellow]")
         sys.exit(130)

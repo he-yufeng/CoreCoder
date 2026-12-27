@@ -1,8 +1,8 @@
 """Workspace skills: reusable Markdown instructions in .corecoder/skills/.
 
 A skill is a plain SKILL.md the user keeps in the project. Nothing here is
-executed or auto-discovered beyond the workspace directory; the REPL only
-reads the single file the user names.
+executed or auto-discovered beyond the workspace directory; the REPL and
+one-shot --skill runs read only the files the user names.
 """
 
 from pathlib import Path
@@ -68,3 +68,14 @@ def load_skill(cwd: Path, name: str) -> str:
         raise SkillError(f"Skill '{name}' is not UTF-8 text") from exc
     except OSError as exc:
         raise SkillError(f"Could not read skill '{name}': {exc}") from exc
+
+
+def compose_skill_prompt(cwd: Path, names: list[str], task: str) -> str:
+    """Prepend named workspace skills to one task prompt, in argument order."""
+    if not names:
+        return task
+    blocks = [
+        f"Apply the workspace skill '{name}' below to the task.\n\n{load_skill(cwd, name)}"
+        for name in names
+    ]
+    return "\n\n".join([*blocks, f"Task: {task}"])

@@ -44,6 +44,7 @@ def main():
         assert "--revoke-tool" in help_result.stdout
         assert "--tag-session" in help_result.stdout
         assert "--untag-session" in help_result.stdout
+        assert "--skill" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -62,6 +63,19 @@ def main():
             capture_output=True, text=True, check=False, timeout=20,
         )
         assert scoped_missing.returncode == 2 and "--allow-tool requires --prompt" in scoped_missing.stderr
+        skill_without_prompt = subprocess.run(
+            [cli, "--skill", "review"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert skill_without_prompt.returncode == 2 and "--skill requires --prompt" in skill_without_prompt.stderr
+        skill_missing = subprocess.run(
+            [cli, "-p", "hi", "--json", "--skill", "missing"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert skill_missing.returncode == 1 and not skill_missing.stderr
+        skill_missing_payload = json.loads(skill_missing.stdout)
+        assert skill_missing_payload["ok"] is False
+        assert "Skill error: No skill named 'missing'" in skill_missing_payload["error"]
         permissions_store = Path(work) / ".corecoder" / "permissions.json"
         permissions_store.parent.mkdir(parents=True, exist_ok=True)
         permissions_store.write_text(
@@ -865,6 +879,8 @@ def main():
                       "packageRoot": str(package), "matchingPythonFiles": len(sources),
                       "consoleExit": help_result.returncode, "scopedConflictExit": scoped_conflict.returncode,
                       "scopedMissingExit": scoped_missing.returncode,
+                      "skillWithoutPromptExit": skill_without_prompt.returncode,
+                      "skillMissingExit": skill_missing.returncode,
                       "oneshotJsonNoKeyExit": oneshot_no_key.returncode,
                       "oneshotJsonParseErrorExit": oneshot_parse_error.returncode,
                       "oneshotJsonOk": oneshot_payload["ok"],
