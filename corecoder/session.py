@@ -748,9 +748,27 @@ def load_session(session_id: str) -> tuple[list[dict], str] | None:
     return saved.messages, saved.model
 
 
+def _normalized_file_path(path: str) -> str:
+    normalized = path.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _matches_file_path(recorded: str, wanted: str) -> bool:
+    recorded_path = _normalized_file_path(recorded)
+    wanted_path = _normalized_file_path(wanted)
+    if not wanted_path:
+        return False
+    return recorded_path == wanted_path or (
+        not wanted_path.startswith("/") and recorded_path.endswith("/" + wanted_path)
+    )
+
+
 def list_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
-    pinned: bool = False, tag: str | None = None, limit: int | None = 20,
+    pinned: bool = False, tag: str | None = None, file_path: str | None = None,
+    limit: int | None = 20,
 ) -> list[dict]:
     """List matching sessions, with pinned sessions ahead of recent filenames."""
     query = query.strip().casefold()
@@ -770,6 +788,10 @@ def list_sessions(
         if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
             continue
         if cwd is not None and (not saved.cwd or Path(saved.cwd) != cwd):
+            continue
+        if file_path is not None and not any(
+            _matches_file_path(item.file_path, file_path) for item in file_activity(saved.messages)
+        ):
             continue
 
         if search_content:

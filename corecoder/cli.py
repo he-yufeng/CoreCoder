@@ -159,6 +159,7 @@ def _parse_args():
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
     p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
+    p.add_argument("--file", metavar="PATH", help="With --list-sessions, show only sessions that requested PATH with read_file, write_file or edit_file")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("--file-activity", action="store_true", help="With --inspect-session, summarize saved file requests offline")
     p.add_argument("--tool-activity", action="store_true", help="With --inspect-session, summarize saved tool requests offline")
@@ -194,6 +195,12 @@ def _parse_args():
         args.tag = args.tag.strip()
         if not args.tag or not args.tag.isprintable() or len(args.tag) > 32 or "," in args.tag:
             p.error("--tag must be a printable tag of at most 32 characters with no commas")
+    if args.file is not None:
+        if args.list_sessions is None:
+            p.error("--file requires --list-sessions")
+        args.file = args.file.strip()
+        if not args.file:
+            p.error("--file must not be empty")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.discard_checkpoints is not None:
@@ -295,11 +302,13 @@ def _parse_args():
 
 def _show_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
-    pinned: bool = False, tag: str | None = None,
+    pinned: bool = False, tag: str | None = None, file_path: str | None = None,
 ):
-    sessions = list_sessions(query, cwd=cwd, search_content=search_content, pinned=pinned, tag=tag)
+    sessions = list_sessions(
+        query, cwd=cwd, search_content=search_content, pinned=pinned, tag=tag, file_path=file_path,
+    )
     if not sessions:
-        if pinned or tag is not None:
+        if pinned or tag is not None or file_path is not None:
             message = "No saved sessions match."
         elif cwd is not None:
             message = "No saved sessions match in this directory."
@@ -877,12 +886,12 @@ def main():
         if args.json:
             print(json.dumps(list_sessions(
                 args.list_sessions, cwd=cwd, search_content=args.search_content,
-                pinned=args.pinned, tag=args.tag,
+                pinned=args.pinned, tag=args.tag, file_path=args.file,
             )))
         else:
             _show_sessions(
                 args.list_sessions, cwd=cwd, search_content=args.search_content,
-                pinned=args.pinned, tag=args.tag,
+                pinned=args.pinned, tag=args.tag, file_path=args.file,
             )
         return
 
