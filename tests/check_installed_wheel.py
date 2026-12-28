@@ -45,6 +45,7 @@ def main():
         assert "--tag-session" in help_result.stdout
         assert "--untag-session" in help_result.stdout
         assert "--file" in help_result.stdout
+        assert "--tool" in help_result.stdout
         assert "--skill" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
@@ -272,6 +273,12 @@ def main():
         )
         assert not file_filtered.stderr
         assert [row["id"] for row in json.loads(file_filtered.stdout)] == ["activity-session"]
+        tool_filtered = subprocess.run(
+            [cli, "--list-sessions", "--tool", "bash", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not tool_filtered.stderr
+        assert [row["id"] for row in json.loads(tool_filtered.stdout)] == ["activity-session"]
         tool_activity = subprocess.run(
             [cli, "--inspect-session", "activity-session", "--tool-activity", "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=True, timeout=20,
