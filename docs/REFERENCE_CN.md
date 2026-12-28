@@ -90,6 +90,8 @@ corecoder --rename-session ID --title ""
 
 想找曾请求过某个文件的会话，加 `--file PATH`。它读取存档里的 `read_file`、`write_file` 和 `edit_file` 请求，不打开目标路径，也不查看工具回复。反斜杠和开头的 `./` 会归一化；相对路径可以匹配完整记录，或匹配另一个路径中目录边界后的同一段路径，绝对路径则必须完全一致。匹配区分大小写，不展开 glob 或 `~`。它可以和查询词、`--search-content`、`--here`、`--tag TAG`、`--pinned`、`--json` 组合，先筛选再取 20 条，JSON 字段保持原样。它匹配的是请求而不是已确认的修改：被拒绝或没有回复的请求也会命中，Bash、MCP 和子 agent 的副作用不在其中。交互界面的 `/sessions` 暂不支持这个筛选。
 
+想按工具找会话，加 `--tool NAME`。它按记录里的工具名精确匹配，包括 Bash、MCP 和子 agent 工具，不打印参数或工具输出；被拒绝或没有回复的请求同样会命中。它可以和其他会话筛选以及 `--json` 组合，先筛选再取 20 条，JSON 字段保持原样，同样只在命令行提供。
+
 脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组，只有设了标题才增加 `title`；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
 
 重要对话可以用 `corecoder --pin-session ID` 置顶，不再埋在不断增加的新存档后面。置顶项排在普通最近记录之前，`corecoder --list-sessions --pinned` 只列这些会话，JSON 字段保持原样。交互界面先 `/save` 再 `/pin`，`/sessions --pinned` 看置顶清单，`/unpin` 取消标记。再次保存同一份存档会保留置顶，新建会话分支则默认不置顶。离线取消也可以用 `corecoder --unpin-session ID`。

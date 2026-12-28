@@ -768,7 +768,7 @@ def _matches_file_path(recorded: str, wanted: str) -> bool:
 def list_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
     pinned: bool = False, tag: str | None = None, file_path: str | None = None,
-    limit: int | None = 20,
+    tool: str | None = None, limit: int | None = 20,
 ) -> list[dict]:
     """List matching sessions, with pinned sessions ahead of recent filenames."""
     query = query.strip().casefold()
@@ -791,6 +791,10 @@ def list_sessions(
             continue
         if file_path is not None and not any(
             _matches_file_path(item.file_path, file_path) for item in file_activity(saved.messages)
+        ):
+            continue
+        if tool is not None and not any(
+            item.tool == tool for item in tool_activity(saved.messages)
         ):
             continue
 
