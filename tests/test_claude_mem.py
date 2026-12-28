@@ -36,6 +36,7 @@ class _MockWorkerState:
         self.leak_other_project: bool = False
         self.truncate_health: bool = False
         self.timeline_is_error: bool = False
+        self.timeline_text: str | None = None
         self.expected_token: str | None = None
 
 
@@ -148,6 +149,12 @@ def _make_handler(state: _MockWorkerState):
                     self._send_json(
                         200,
                         {"isError": True, "content": [{"type": "text", "text": "Observation #999 not found"}]},
+                    )
+                    return
+                if state.timeline_text is not None:
+                    self._send_json(
+                        200,
+                        {"content": [{"type": "text", "text": state.timeline_text}]},
                     )
                     return
                 qs = parse_qs(parsed.query, keep_blank_values=True)
@@ -266,11 +273,11 @@ def test_url_and_token_validation():
         ClaudeMemClient(base_url="http://example.com:37777")
     with pytest.raises(ValueError, match="non-loopback"):
         ClaudeMemClient(base_url="http://169.254.169.254:37777")
-    with pytest.raises(ValueError, match="http\\(s\\) URL"):
+    with pytest.raises(ValueError, match="http\\(s\\) root URL"):
         ClaudeMemClient(base_url="ftp://127.0.0.1:37777")
-    with pytest.raises(ValueError, match="http\\(s\\) URL"):
+    with pytest.raises(ValueError, match="http\\(s\\) root URL"):
         ClaudeMemClient(base_url="http://user:pass@127.0.0.1:37777")
-    with pytest.raises(ValueError, match="newline"):
+    with pytest.raises(ValueError, match="printable ASCII"):
         ClaudeMemClient(base_url="http://127.0.0.1:37777", token="bad\ntoken")
 
     # Loopback aliases and explicit remote opt-in are accepted; credentialed non-loopback HTTP is refused.
@@ -303,21 +310,22 @@ def test_routes_progressive_disclosure_and_invariants(mock_worker):
     assert "query" not in state.requests[1]["query"]
     assert state.requests[2]["body"]["countAccess"] is False
 
-    # 2) Semantic fallback skipped when query length < 3, invoked when >= 3.
+    # 2) Semantic fallback skipped when query length < 20, invoked when >= 20.
     state.requests.clear()
     state.empty_search = True
     state.batch_as_dict = True
 
-    short_res = client.recall("ab", "proj-a", include_timeline=False)
+    short_res = client.recall("token retry", "proj-a", include_timeline=False)
     assert short_res["ids"] == []
     assert all(r["path"] != "/api/context/semantic" for r in state.requests)
 
-    short_sem = client.semantic_context("  xy ", "proj-a")
+    short_sem = client.semantic_context("  token retry  ", "proj-a")
     assert short_sem["skipped"] is True
     assert all(r["path"] != "/api/context/semantic" for r in state.requests)
 
     state.requests.clear()
-    long_res = client.recall("token retry", "proj-a", limit=5)
+    long_query = "token retry configuration"
+    long_res = client.recall(long_query, "proj-a", limit=5)
     assert long_res["ids"] == [202, 203]
     assert [obs["id"] for obs in long_res["observations"]] == [202, 203]
     assert [(r["method"], r["path"]) for r in state.requests] == [
@@ -327,7 +335,7 @@ def test_routes_progressive_disclosure_and_invariants(mock_worker):
         ("POST", "/api/observations/batch"),
     ]
     assert state.requests[1]["body"] == {
-        "q": "token retry",
+        "q": long_query,
         "project": "proj-a",
         "limit": 5,
         "format": "index",
@@ -497,7 +505,7 @@ def test_offline_redirect_oversized_and_error_degradation(mock_worker):
         state.mode = mode
         assert client.health()["offline"] is True
         assert client.search("auth", "proj-a")["offline"] is True
-        assert client.semantic_context("auth", "proj-a")["offline"] is True
+        assert client.semantic_context("authentication policy decision", "proj-a")["offline"] is True
         assert client.timeline(project="proj-a", anchor=1)["offline"] is True
         assert client.observations_batch([1], "proj-a") == []
         assert client.save("keep note", "proj-a")["offline"] is True
@@ -564,3 +572,180 @@ def test_agent_integration_with_tool_and_permissions(mock_worker):
     payload = json.loads(allowed_agent.messages[2]["content"])
     assert payload["ids"] == [101]
     assert payload["observations"][0]["title"] == "Obs 101"
+
+def test_hardened_37777_invariants(mock_worker):
+    base_url, state = mock_worker
+
+    # 1) URL %, non-empty path, remote HTTP without token, IPv4-mapped loopback, token validation & repr masking.
+    with pytest.raises(ValueError, match="root URL"):
+        ClaudeMemClient(base_url="http://127.0.0.1%2eexample.com:37777")
+    with pytest.raises(ValueError, match="root URL"):
+        ClaudeMemClient(base_url="http://127.0.0.1:37777/subpath")
+    with pytest.raises(ValueError, match="https://"):
+        ClaudeMemClient(base_url="http://mem.internal:37777", allow_remote=True)
+    with pytest.raises(ValueError, match="printable ASCII"):
+        ClaudeMemClient(base_url=base_url, token="tok nonascii é")
+    with pytest.raises(ValueError, match="printable ASCII"):
+        ClaudeMemClient(base_url=base_url, token="tok with space")
+
+    mapped = ClaudeMemClient(base_url="http://[::ffff:127.0.0.1]:37777")
+    assert mapped.hostname == "::ffff:127.0.0.1"
+
+    secret_client = ClaudeMemClient(base_url=base_url, token="tok-secret-xyz")
+    assert "tok-secret-xyz" not in repr(secret_client)
+    tool = ClaudeMemTool(client=secret_client, default_project="proj-a")
+    assert "tok-secret-xyz" not in repr(tool)
+
+    # 2) Project ASCII control char rejection.
+    with pytest.raises(ValueError, match="project"):
+        secret_client.search("auth", "proj\x07a")
+    with pytest.raises(ValueError, match="project"):
+        secret_client.search("auth", "proj\x7fa")
+
+    # 3) Positive health confirmation and payload refusal checks.
+    client = ClaudeMemClient(base_url=base_url)
+    # Valid health passes.
+    assert client.health()["ok"] is True
+
+    # 4) Multiline User Prompt isolation, non-worker tables/headings ignored, <=20-digit ID bounds.
+    from corecoder.tools.claude_mem import _extract_ids_from_text
+
+    timeline_md = "\n".join(
+        [
+            "- #17 Fix parsing of User Prompt #1",
+            "### User Prompt #1",
+            "Please check PR #79 and #88",
+            "| #79 | Ready |",
+            "## Related PRs",
+            "- #991 unrelated bullet",
+            "| ID | Time | T | Title |",
+            "|---|---|---|---|",
+            "| #101 | 10:00 | decision | Real observation |",
+            "| #999999999999999999999 | 10:01 | bugfix | Too large ID |",
+            "Observation #202 followed up on PR #404",
+        ]
+    )
+    assert _extract_ids_from_text(timeline_md) == [17, 101, 202]
+
+    # Multiline timeline query-echo isolation (no match & with real rows) preserves returned text.
+    assert (
+        _extract_ids_from_text('Timeline for query: "Review PRs:\n- #79 Fix parser"\nNo matches found.')
+        == []
+    )
+    assert (
+        _extract_ids_from_text(
+            'No observations found matching "Review PRs:\n- #79 Fix parser". Try a different search query.'
+        )
+        == []
+    )
+    assert _extract_ids_from_text(
+        '# Timeline for query: "Review PRs:\n- #79 Fix parser"\n'
+        "| ID | Time | T | Title | Tokens |\n"
+        "|---|---|---|---|---|\n"
+        "| #17 | 10:00 | decision | Auth | ~40 |\n"
+        "| #23 | 10:05 | bugfix | Keys | ~35 |"
+    ) == [17, 23]
+
+    with pytest.raises(ValueError, match="20 digits"):
+        client.timeline(project="proj-a", anchor=10**20)
+    with pytest.raises(ValueError, match="20 digits"):
+        client.observations_batch([10**20], "proj-a")
+
+    # 5) Zero semantic fallback on security/protocol refusal (3xx redirect on search).
+    state.requests.clear()
+    state.mode = "redirect"
+    refused = client.recall("a long enough semantic query string", "proj-a")
+    assert refused["offline"] is True
+    assert [(r["method"], r["path"]) for r in state.requests] == [("GET", "/api/search")]
+    state.mode = "normal"
+
+
+def test_strict_json_bounds_and_headers(mock_worker):
+    import http.client
+    from unittest import mock as umock
+
+    base_url, _state = mock_worker
+    client = ClaudeMemClient(base_url=base_url)
+
+    class _FakeResp:
+        def __init__(self, status: int, headers: list[tuple[str, str]], body: bytes):
+            self.status = status
+            self.headers = http.client.HTTPMessage()
+            for k, v in headers:
+                self.headers.add_header(k, v)
+            self._body = body
+            self._offset = 0
+
+        def read(self, n: int = -1) -> bytes:
+            if n < 0:
+                chunk = self._body[self._offset :]
+                self._offset = len(self._body)
+                return chunk
+            chunk = self._body[self._offset : self._offset + n]
+            self._offset += len(chunk)
+            return chunk
+
+    class _FakeConn:
+        def __init__(self, resp: _FakeResp):
+            self._resp = resp
+
+        def request(self, *args, **kwargs):
+            return None
+
+        def getresponse(self):
+            return self._resp
+
+        def close(self):
+            return None
+
+    # Non-finite JSON constant rejected.
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", "11")], b'{"v": NaN}'))):
+        assert client.health()["offline"] is True
+
+    # >4,300-digit integer rejected deterministically even under PYTHONINTMAXSTRDIGITS=0.
+    huge_int_body = ('{"n": ' + ("9" * 4305) + "}").encode("utf-8")
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", str(len(huge_int_body)))], huge_int_body))):
+        assert client.health()["offline"] is True
+
+    # Depth > 64 rejected.
+    deep_body = (b"[" * 70) + b"1" + (b"]" * 70)
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", str(len(deep_body)))], deep_body))):
+        assert client.search("auth", "proj-a")["offline"] is True
+
+    # Duplicate / signed Content-Length rejected.
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", "15"), ("Content-Length", "15")], b'{"status":"ok"}'))):
+        assert client.health()["offline"] is True
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", "+15")], b'{"status":"ok"}'))):
+        assert client.health()["offline"] is True
+
+    # Health payload lacking positive confirmation rejected.
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", "12")], b'{"ok":false}'))):
+        assert client.health()["offline"] is True
+    with umock.patch("http.client.HTTPConnection", return_value=_FakeConn(_FakeResp(200, [("Content-Length", "2")], b'{}'))):
+        assert client.health()["offline"] is True
+
+
+def test_timeline_query_echo_isolation_preserves_text(mock_worker):
+    base_url, state = mock_worker
+    client = ClaudeMemClient(base_url=base_url)
+
+    multiline_query = "Review PRs:\n- #79 Fix parser"
+    no_match_text = f'No observations found matching "{multiline_query}". Try a different search query.'
+    state.timeline_text = no_match_text
+    no_match_res = client.timeline(project="proj-a", query=multiline_query)
+    assert no_match_res["ids"] == []
+    assert no_match_res["text"] == no_match_text
+
+    matched_text = (
+        f'# Timeline for query: "{multiline_query}"\n'
+        "**Anchor:** Observation #17 - Fix parser\n"
+        "**Window:** 5 records before -> 5 records after | **Items:** 2\n\n"
+        "| ID | Time | T | Title | Tokens |\n"
+        "|---|---|---|---|---|\n"
+        "| #17 | 10:00 | decision | Fix parser | ~42 |\n"
+        "| #23 | 10:05 | bugfix | Follow-up | ~30 |"
+    )
+    state.timeline_text = matched_text
+    matched_res = client.timeline(project="proj-a", query=multiline_query)
+    assert matched_res["ids"] == [17, 23]
+    assert matched_res["text"] == matched_text
