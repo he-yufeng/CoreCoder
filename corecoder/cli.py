@@ -341,9 +341,10 @@ def _load_prompt_file(path: str) -> str:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError("Prompt input is not UTF-8 text") from exc
-    if not text.strip():
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
         raise ValueError("Prompt input is empty")
-    return text.strip()
+    return text
 
 
 def _show_sessions(

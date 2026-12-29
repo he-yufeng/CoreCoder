@@ -90,6 +90,19 @@ def test_prompt_file_reaches_the_model_and_json_reports_the_loaded_prompt(tmp_pa
     assert user_messages == [prompt.strip()]
 
 
+def test_prompt_file_normalizes_windows_line_endings(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "prompt.txt"
+    path.write_bytes(b"Review\r\nthis\r\n")
+    requests = _run_main(tmp_path, monkeypatch, ["--prompt-file", str(path), "--json"])
+
+    cli.main()
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["prompt"] == "Review\nthis"
+    user_messages = [message["content"] for message in requests[0] if message["role"] == "user"]
+    assert user_messages == ["Review\nthis"]
+
+
 def test_prompt_file_from_stdin_composes_with_a_workspace_skill(tmp_path, monkeypatch, capsys):
     skill = tmp_path / ".corecoder" / "skills" / "review" / "SKILL.md"
     skill.parent.mkdir(parents=True)

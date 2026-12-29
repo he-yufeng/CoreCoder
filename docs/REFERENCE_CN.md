@@ -25,7 +25,7 @@ corecoder -p "找到重试路径" --repo-map         # 给提示词加一份有�
 
 工作区技能也支持一次性模式：给 `-p` 或 `--prompt-file` 重复传 `--skill NAME`，会按参数顺序把对应的 `.corecoder/skills/<名字>/SKILL.md` 垫在任务前面。`--skill` 必须配合一次性提示词；技能缺失、不安全、超过大小限制或不是 UTF-8 文本时，会在联系任何 provider 之前以 exit 1 失败；配合 `--json` 时同样返回错误对象，其中 `prompt` 字段仍是用户原始提示。
 
-提示词较长或多行时，可以改用 `--prompt-file PATH`；`--prompt-file -` 从标准输入读取 UTF-8 文本。它不能和 `--prompt` 同时使用，会去掉首尾空白，拒绝空输入和超过 1 MiB 的输入；读取失败时在加载 provider 配置或联系模型之前以 exit 1 退出。它可与 `--yes`、`--allow-tool`、`--skill`、`--repo-map`、`--resume` 和 `--json` 组合，`--json` 的 `prompt` 字段就是读入后的提示词。
+提示词较长或多行时，可以改用 `--prompt-file PATH`；`--prompt-file -` 从标准输入读取 UTF-8 文本。它不能和 `--prompt` 同时使用，会把 CRLF 换行归一为 LF 并去掉首尾空白，拒绝空输入和超过 1 MiB 的输入；读取失败时在加载 provider 配置或联系模型之前以 exit 1 退出。它可与 `--yes`、`--allow-tool`、`--skill`、`--repo-map`、`--resume` 和 `--json` 组合，`--json` 的 `prompt` 字段就是读入后的提示词。
 
 仓库较大时，`--repo-map` 会在首次模型调用前为启动目录生成一份有界静态地图并放进系统提示词：相对路径与行数，Python 文件额外列出顶层类和函数及其行号。它不读取文件正文，跳过常见构建与依赖目录、锁文件、二进制文件、超大文件以及 `.env`、密钥等敏感文件名；环境里有 git 时遵循 `.gitignore`，地图最多 120 个文件、6000 个字符。这是给模型认路的概览，不是检索索引：改文件前仍然要读原文件。`--repo-map` 可用于 REPL、一次性模式和 `--resume`。
 
