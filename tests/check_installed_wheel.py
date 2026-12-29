@@ -294,7 +294,8 @@ def main():
             [cli, "--list-sessions", "--since", "2026-2-1"],
             cwd=work, env=env, capture_output=True, text=True, check=False, timeout=20,
         )
-        assert bad_window.returncode == 2 and "--list-sessions" in bad_window.stderr
+        assert bad_window.returncode == 2 and "since must be YYYY-MM-DD" in bad_window.stderr
+        (sessions / "dated-session.json").unlink()
         tool_activity = subprocess.run(
             [cli, "--inspect-session", "activity-session", "--tool-activity", "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=True, timeout=20,
