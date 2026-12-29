@@ -23,7 +23,9 @@ corecoder -p "找到重试路径" --repo-map         # 给提示词加一份有�
 
 写脚本时给一次性运行加上 `--json`。stdout 只输出一个 JSON 对象，包含 `ok`、`prompt`、`text`、`model`、`finish_reason`、`error`、`usage`（token 总数、估算费用与按模型计数）和 `tool_calls`（按调用顺序的 name 与 arguments）。运行错误、缺 key 和因 `length` 截断的回复同样返回该对象（`ok: false`）并以非零退出，`--yes` 与 `--allow-tool` 照常配合使用。
 
-工作区技能也支持一次性模式：给 `-p` 重复传 `--skill NAME`，会按参数顺序把对应的 `.corecoder/skills/<名字>/SKILL.md` 垫在任务前面。`--skill` 必须配合 `--prompt`；技能缺失、不安全、超过大小限制或不是 UTF-8 文本时，会在联系任何 provider 之前以 exit 1 失败；配合 `--json` 时同样返回错误对象，其中 `prompt` 字段仍是用户原始提示。
+工作区技能也支持一次性模式：给 `-p` 或 `--prompt-file` 重复传 `--skill NAME`，会按参数顺序把对应的 `.corecoder/skills/<名字>/SKILL.md` 垫在任务前面。`--skill` 必须配合一次性提示词；技能缺失、不安全、超过大小限制或不是 UTF-8 文本时，会在联系任何 provider 之前以 exit 1 失败；配合 `--json` 时同样返回错误对象，其中 `prompt` 字段仍是用户原始提示。
+
+提示词较长或多行时，可以改用 `--prompt-file PATH`；`--prompt-file -` 从标准输入读取 UTF-8 文本。它不能和 `--prompt` 同时使用，会把 CRLF 换行归一为 LF 并去掉首尾空白，拒绝空输入和超过 1 MiB 的输入；读取失败时在加载 provider 配置或联系模型之前以 exit 1 退出。它可与 `--yes`、`--allow-tool`、`--skill`、`--repo-map`、`--resume` 和 `--json` 组合，`--json` 的 `prompt` 字段就是读入后的提示词。
 
 仓库较大时，`--repo-map` 会在首次模型调用前为启动目录生成一份有界静态地图并放进系统提示词：相对路径与行数，Python 文件额外列出顶层类和函数及其行号。它不读取文件正文，跳过常见构建与依赖目录、锁文件、二进制文件、超大文件以及 `.env`、密钥等敏感文件名；环境里有 git 时遵循 `.gitignore`，地图最多 120 个文件、6000 个字符。这是给模型认路的概览，不是检索索引：改文件前仍然要读原文件。`--repo-map` 可用于 REPL、一次性模式和 `--resume`。
 
@@ -91,6 +93,8 @@ corecoder --rename-session ID --title ""
 想找曾请求过某个文件的会话，加 `--file PATH`。它读取存档里的 `read_file`、`write_file` 和 `edit_file` 请求，不打开目标路径，也不查看工具回复。反斜杠和开头的 `./` 会归一化；相对路径可以匹配完整记录，或匹配另一个路径中目录边界后的同一段路径，绝对路径则必须完全一致。匹配区分大小写，不展开 glob 或 `~`。它可以和查询词、`--search-content`、`--here`、`--tag TAG`、`--pinned`、`--json` 组合，先筛选再取 20 条，JSON 字段保持原样。它匹配的是请求而不是已确认的修改：被拒绝或没有回复的请求也会命中，Bash、MCP 和子 agent 的副作用不在其中。交互界面的 `/sessions` 暂不支持这个筛选。
 
 想按工具找会话，加 `--tool NAME`。它按记录里的工具名精确匹配，包括 Bash、MCP 和子 agent 工具，不打印参数或工具输出；被拒绝或没有回复的请求同样会命中。它可以和其他会话筛选以及 `--json` 组合，先筛选再取 20 条，JSON 字段保持原样，同样只在命令行提供。
+
+想按保存日期筛选会话，可以加 `--since YYYY-MM-DD`、`--until YYYY-MM-DD` 或同时加两个。两端都包含当天，取 `saved_at` 的日期部分；启用日期窗口后，保存日期缺失或无效的会话会被排除。日期和先后顺序会在读取存档前校验，非法日期或 `--since` 晚于 `--until` 会退出 2。它可以和其他会话筛选以及 `--json` 组合，先筛选再取 20 条，JSON 字段和存档保持原样；同一组参数在 `--usage-report` 中的既有行为不变。
 
 脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组，只有设了标题才增加 `title`；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
 

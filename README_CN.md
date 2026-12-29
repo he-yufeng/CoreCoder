@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。3.7k 行引擎、整包 8,458 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.7k 行引擎、整包 7,390 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/python-3.10+-blue)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://github.com/he-yufeng/CoreCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/he-yufeng/CoreCoder/actions)
-[![engine](https://img.shields.io/badge/engine-3726_LoC-blue)](article/)
+[![engine](https://img.shields.io/badge/engine-2694_LoC-blue)](article/)
 [![源码导读](https://img.shields.io/badge/源码导读-8篇双语-orange)](article/)
 
 </div>
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 3,726 行 / 整包 8,458 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2694 行 / 整包 7,390 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ CoreCoder 是借生产级 agent 来学、来起步的那块地基，不在同一
 
 把 coding agent 扒到底，核心就是一个套着大模型的 `while` 循环，外加几件让它真正动手的工具；难的从来是循环跑进真实世界以后要兜的底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 3,726 行。连最外层的 CLI、配置、MCP 和打包一起算，整个包 32 个文件、物理 8,458 行、净 7,393 行。它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能报出 token 和估算费用。改动类调用会先等你同意，离线测试在 Linux、macOS 和 Windows 上都能跑。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2,694 行。连最外层的 CLI、配置、MCP 和打包一起算，整个包 31 个文件、物理 7,390 行、净 6,414 行。它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能报出 token 和估算费用。改动类调用会先等你同意，离线测试在 Linux、macOS 和 Windows 上都能跑。
 
 <p align="center">
   <img src="assets/demo-plan-hooks.gif" width="760"
@@ -68,6 +68,7 @@ corecoder -p "给 parse_config() 加错误处理"   # 一次性模式，干完�
 corecoder -p "总结这个仓库" --yes --json       # 一次性模式，输出 JSON 结果对象
 corecoder -p "找到重试路径" --repo-map         # 给提示词加有界文件与符号地图
 corecoder -p "审查这次改动" --skill review    # 前置一个工作区技能
+git diff | corecoder --prompt-file - --yes --json # 从标准输入读取提示词
 ```
 
 一次性模式默认拒绝改动类工具，除非加 `--yes` 或 `--allow-tool`。`--json` 只输出一个对象，字段为 `ok`、`prompt`、`text`、`model`、`finish_reason`、`error`、`usage` 和 `tool_calls`；失败时也返回该对象（`ok: false`）并以非零退出。`--repo-map` 在不读正文的前提下给系统提示词加上有界的静态目录地图。工作区技能放在 `.corecoder/skills/<name>/SKILL.md`，可在 REPL 用 `/skill`，也可在一次性模式下用可重复的 `--skill NAME` 前置。
@@ -81,7 +82,7 @@ corecoder/
 ├── agent.py        agent 主循环 + 并行工具执行       266 行   ← 从这里开始读
 ├── llm.py          流式客户端 + 重试 + 成本统计 + 预算闸   483 行
 ├── context.py      三层上下文压缩与占用估算            288 行
-├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除 / 清理  1206 行
+├── session.py      会话存盘 / 续聊 / 分支 / 导出 / 备份 / 恢复 / 标题 / 置顶 / 标签 / 删除 / 清理  1226 行
 ├── permissions.py  改动类工具的用户授权               173 行
 ├── hooks.py        工具调用前后的用户 shell 钩子       103 行
 ├── shell.py        POSIX shell 路由（Windows 走 Git Bash） 61 行
@@ -91,7 +92,7 @@ corecoder/
 ├── instructions.py 工作区 CORECODER.md 读取            50 行
 ├── skills.py       工作区 SKILL.md 读取                81 行
 ├── repomap.py      有界文件与符号地图（--repo-map）      185 行
-├── cli.py          REPL + 斜杠命令 + 一次性模式        1774 行
+├── cli.py          REPL + 斜杠命令 + 一次性模式        1829 行
 ├── config.py       保存的 provider 默认值 + 环境配置      193 行
 ├── doctor.py       离线环境诊断                        349 行
 ├── pricing.py      查看和编辑价格覆盖                156 行
@@ -106,14 +107,13 @@ corecoder/
     ├── write.py      文件写入                           48 行
     ├── todo.py       agent 自维护的任务清单             79 行
     ├── agent.py      子 agent 团队与隔离                244 行
-    ├── claude_mem.py 可选 Claude-Mem 持久化记忆工具    1136 行
     └── base.py       工具基类                           32 行
 examples/
 ├── plan_hooks_demo.py  离线 plan mode + hooks 演示（免 API key）
 └── multi_agent_demo.py  离线三角色并行演示（免 API key）
 ```
 
-八个工具是 `bash`、`read_file`、`write_file`、`edit_file`、`glob`、`grep`、`todo_write` 和 `agent`；存在 `~/.corecoder/mcp.json` 时会额外接入 `mcp__*` 工具，设置 `CORECODER_CLAUDE_MEM=1` 时还会按需启用 `claude_mem` 工具，连接本地 Claude-Mem worker 进行渐进式跨会话召回与脱敏保存。
+八个工具是 `bash`、`read_file`、`write_file`、`edit_file`、`glob`、`grep`、`todo_write` 和 `agent`；存在 `~/.corecoder/mcp.json` 时会额外接入 `mcp__*` 工具。
 
 ## 一个 while 循环就是 agent 的本体
 

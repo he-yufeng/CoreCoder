@@ -768,9 +768,16 @@ def _matches_file_path(recorded: str, wanted: str) -> bool:
 def list_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
     pinned: bool = False, tag: str | None = None, file_path: str | None = None,
-    tool: str | None = None, limit: int | None = 20,
+    tool: str | None = None, since: str | None = None, until: str | None = None,
+    limit: int | None = 20,
 ) -> list[dict]:
-    """List matching sessions, with pinned sessions ahead of recent filenames."""
+    """List matching sessions, with pinned sessions ahead of recent filenames.
+
+    An optional inclusive ``since`` / ``until`` saved-date window filters
+    sessions by their recorded date. Sessions with unknown saved dates are
+    omitted while a window is active.
+    """
+    since_value, until_value = _window_bounds(since, until)
     query = query.strip().casefold()
     if search_content and not query:
         return []
@@ -783,6 +790,14 @@ def list_sessions(
             saved = read_session(f.stem)
         except (ValueError, OSError):
             continue
+        if since_value is not None or until_value is not None:
+            saved_date = _saved_date(saved.saved_at)
+            if saved_date is None:
+                continue
+            if since_value is not None and saved_date < since_value:
+                continue
+            if until_value is not None and saved_date > until_value:
+                continue
         if pinned and not saved.pinned_at:
             continue
         if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
@@ -916,6 +931,14 @@ def _usage_window_date(value: str | None, label: str) -> str | None:
     return value
 
 
+def _window_bounds(since: str | None, until: str | None) -> tuple[str | None, str | None]:
+    since_value = _usage_window_date(since, "since")
+    until_value = _usage_window_date(until, "until")
+    if since_value is not None and until_value is not None and since_value > until_value:
+        raise ValueError("since must not be after until")
+    return since_value, until_value
+
+
 def _saved_date(saved_at: str) -> str | None:
     text = saved_at[:10]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
@@ -1021,10 +1044,7 @@ def session_usage_report(
     filters sessions by their saved date. Sessions with unknown saved dates
     are left out when a window is active.
     """
-    since_value = _usage_window_date(since, "since")
-    until_value = _usage_window_date(until, "until")
-    if since_value is not None and until_value is not None and since_value > until_value:
-        raise ValueError("since must not be after until")
+    since_value, until_value = _window_bounds(since, until)
     sessions: list[SavedSession] = []
     without_usage = 0
     prompt_tokens = 0
