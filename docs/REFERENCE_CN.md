@@ -92,6 +92,8 @@ corecoder --rename-session ID --title ""
 
 想按工具找会话，加 `--tool NAME`。它按记录里的工具名精确匹配，包括 Bash、MCP 和子 agent 工具，不打印参数或工具输出；被拒绝或没有回复的请求同样会命中。它可以和其他会话筛选以及 `--json` 组合，先筛选再取 20 条，JSON 字段保持原样，同样只在命令行提供。
 
+想按保存日期筛选会话，可以加 `--since YYYY-MM-DD`、`--until YYYY-MM-DD` 或同时加两个。两端都包含当天，取 `saved_at` 的日期部分；启用日期窗口后，保存日期缺失或无效的会话会被排除。日期和先后顺序会在读取存档前校验，非法日期或 `--since` 晚于 `--until` 会退出 2。它可以和其他会话筛选以及 `--json` 组合，先筛选再取 20 条，JSON 字段和存档保持原样；同一组参数在 `--usage-report` 中的既有行为不变。
+
 脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组，只有设了标题才增加 `title`；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
 
 重要对话可以用 `corecoder --pin-session ID` 置顶，不再埋在不断增加的新存档后面。置顶项排在普通最近记录之前，`corecoder --list-sessions --pinned` 只列这些会话，JSON 字段保持原样。交互界面先 `/save` 再 `/pin`，`/sessions --pinned` 看置顶清单，`/unpin` 取消标记。再次保存同一份存档会保留置顶，新建会话分支则默认不置顶。离线取消也可以用 `corecoder --unpin-session ID`。
