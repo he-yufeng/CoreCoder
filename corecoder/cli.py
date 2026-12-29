@@ -146,8 +146,8 @@ def _parse_args():
     sessions.add_argument("--permissions", action="store_true", help="List tools saved with always-allow consent offline")
     sessions.add_argument("--revoke-tool", metavar="TOOL", help="Remove a tool from the saved always-allow list offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
-    p.add_argument("--since", metavar="DATE", help="With --usage-report, include sessions saved on or after this YYYY-MM-DD date")
-    p.add_argument("--until", metavar="DATE", help="With --usage-report, include sessions saved on or before this YYYY-MM-DD date")
+    p.add_argument("--since", metavar="DATE", help="With --usage-report or --list-sessions, include sessions saved on or after this YYYY-MM-DD date")
+    p.add_argument("--until", metavar="DATE", help="With --usage-report or --list-sessions, include sessions saved on or before this YYYY-MM-DD date")
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
     p.add_argument("--by-project", action="store_true", help="With --usage-report, also group recorded usage by session working directory")
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
@@ -256,10 +256,10 @@ def _parse_args():
         p.error("--continue cannot be combined with --resume")
     if args.continue_session and args.demo:
         p.error("--continue cannot be combined with --demo")
-    if args.since is not None and not args.usage_report:
-        p.error("--since requires --usage-report")
-    if args.until is not None and not args.usage_report:
-        p.error("--until requires --usage-report")
+    if args.since is not None and not (args.usage_report or args.list_sessions is not None):
+        p.error("--since requires --usage-report or --list-sessions")
+    if args.until is not None and not (args.usage_report or args.list_sessions is not None):
+        p.error("--until requires --usage-report or --list-sessions")
     if args.daily and not args.usage_report:
         p.error("--daily requires --usage-report")
     if args.by_project and not args.usage_report:
@@ -310,14 +310,14 @@ def _parse_args():
 def _show_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
     pinned: bool = False, tag: str | None = None, file_path: str | None = None,
-    tool: str | None = None,
+    tool: str | None = None, since: str | None = None, until: str | None = None,
 ):
     sessions = list_sessions(
         query, cwd=cwd, search_content=search_content, pinned=pinned, tag=tag, file_path=file_path,
-        tool=tool,
+        tool=tool, since=since, until=until,
     )
     if not sessions:
-        if pinned or tag is not None or file_path is not None or tool is not None:
+        if pinned or tag is not None or file_path is not None or tool is not None or since is not None or until is not None:
             message = "No saved sessions match."
         elif cwd is not None:
             message = "No saved sessions match in this directory."
@@ -892,16 +892,22 @@ def main():
 
     if args.list_sessions is not None:
         cwd = Path.cwd() if args.here else None
-        if args.json:
-            print(json.dumps(list_sessions(
-                args.list_sessions, cwd=cwd, search_content=args.search_content,
-                pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
-            )))
-        else:
-            _show_sessions(
-                args.list_sessions, cwd=cwd, search_content=args.search_content,
-                pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
-            )
+        try:
+            if args.json:
+                print(json.dumps(list_sessions(
+                    args.list_sessions, cwd=cwd, search_content=args.search_content,
+                    pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
+                    since=args.since, until=args.until,
+                )))
+            else:
+                _show_sessions(
+                    args.list_sessions, cwd=cwd, search_content=args.search_content,
+                    pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
+                    since=args.since, until=args.until,
+                )
+        except ValueError as exc:
+            err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(2) from None
         return
 
     if args.usage_report:

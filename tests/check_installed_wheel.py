@@ -279,6 +279,23 @@ def main():
         )
         assert not tool_filtered.stderr
         assert [row["id"] for row in json.loads(tool_filtered.stdout)] == ["activity-session"]
+        (sessions / "dated-session.json").write_text(json.dumps({
+            "model": "fixture-model",
+            "saved_at": "2026-02-01 00:00:00",
+            "messages": [],
+        }), encoding="utf-8")
+        date_filtered = subprocess.run(
+            [cli, "--list-sessions", "--since", "2026-02-01", "--until", "2026-02-01", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not date_filtered.stderr
+        assert [row["id"] for row in json.loads(date_filtered.stdout)] == ["dated-session"]
+        bad_window = subprocess.run(
+            [cli, "--list-sessions", "--since", "2026-2-1"],
+            cwd=work, env=env, capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert bad_window.returncode == 2 and "since must be YYYY-MM-DD" in bad_window.stderr
+        (sessions / "dated-session.json").unlink()
         tool_activity = subprocess.run(
             [cli, "--inspect-session", "activity-session", "--tool-activity", "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=True, timeout=20,
