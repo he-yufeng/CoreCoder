@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -74,6 +75,7 @@ from .tools import ALL_TOOLS
 
 console = Console()
 err_console = Console(stderr=True)
+MAX_PROMPT_FILE_BYTES = 1024 * 1024
 
 
 def _parse_args():
@@ -86,6 +88,7 @@ def _parse_args():
     p.add_argument("--provider", choices=["openai", "litellm"], help="LLM backend (default: $CORECODER_PROVIDER or openai)")
     p.add_argument("--api-key", help="API key (default: $OPENAI_API_KEY)")
     p.add_argument("-p", "--prompt", help="One-shot prompt (non-interactive mode)")
+    p.add_argument("--prompt-file", metavar="PATH", help="Read the one-shot prompt from PATH, or stdin with -")
     p.add_argument("--yes", action="store_true", help="Auto-approve every tool call (for scripts and CI)")
     p.add_argument(
         "--allow-tool",
@@ -168,12 +171,15 @@ def _parse_args():
     p.add_argument("--usage", action="store_true", help="With --inspect-session, show recorded token usage and estimated cost offline")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
-    if args.allow_tool and args.prompt is None:
-        p.error("--allow-tool requires --prompt")
+    if args.prompt_file is not None and args.prompt is not None:
+        p.error("--prompt-file cannot be combined with --prompt")
+    has_prompt = args.prompt is not None or args.prompt_file is not None
+    if args.allow_tool and not has_prompt:
+        p.error("--allow-tool requires --prompt or --prompt-file")
     if args.allow_tool and args.yes:
         p.error("--allow-tool cannot be combined with --yes")
-    if args.skill and args.prompt is None:
-        p.error("--skill requires --prompt")
+    if args.skill and not has_prompt:
+        p.error("--skill requires --prompt or --prompt-file")
     if (args.rename_session is None) != (args.title is None):
         p.error("--rename-session and --title must be used together")
     if args.context and args.inspect_session is None:
@@ -212,8 +218,8 @@ def _parse_args():
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.discard_checkpoints is not None:
         p.error("--json cannot be combined with --discard-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and args.prompt is None and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not has_prompt and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt/--prompt-file")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -272,7 +278,7 @@ def _parse_args():
         p.error("--fork-session and --before-turn must be used together")
     if args.before_turn is not None and args.before_turn < 1:
         p.error("--before-turn must be positive")
-    if args.demo or args.prompt is not None or args.resume is not None:
+    if args.demo or args.prompt is not None or args.prompt_file is not None or args.resume is not None:
         for option, active in (
             ("--list-sessions", args.list_sessions is not None),
             ("--inspect-session", args.inspect_session is not None),
@@ -303,8 +309,42 @@ def _parse_args():
             ("--revoke-tool", args.revoke_tool is not None),
         ):
             if active:
+                if args.prompt_file is not None:
+                    p.error(f"{option} cannot be combined with --demo, --prompt, --prompt-file or --resume")
                 p.error(f"{option} cannot be combined with --demo, --prompt or --resume")
     return args
+
+
+def _load_prompt_file(path: str) -> str:
+    if path == "-":
+        if sys.stdin.isatty():
+            raise ValueError("--prompt-file - expects prompt text on stdin")
+        data = sys.stdin.buffer.read(MAX_PROMPT_FILE_BYTES + 1)
+    else:
+        file_path = Path(path)
+        try:
+            info = file_path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"Prompt file is not a regular file: {path}")
+            if info.st_size > MAX_PROMPT_FILE_BYTES:
+                raise ValueError(
+                    f"Prompt file is {info.st_size:,} bytes; the limit is {MAX_PROMPT_FILE_BYTES:,}"
+                )
+            data = file_path.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"Could not read prompt file {path}: {exc}") from exc
+    if len(data) > MAX_PROMPT_FILE_BYTES:
+        raise ValueError(
+            f"Prompt input is {len(data):,} bytes; the limit is {MAX_PROMPT_FILE_BYTES:,}"
+        )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Prompt input is not UTF-8 text") from exc
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise ValueError("Prompt input is empty")
+    return text
 
 
 def _show_sessions(
@@ -667,6 +707,15 @@ def _undo_pending_checkpoints(steps: int) -> bool:
 
 def main():
     args = _parse_args()
+    if args.prompt_file is not None:
+        try:
+            args.prompt = _load_prompt_file(args.prompt_file)
+        except ValueError as exc:
+            if args.json:
+                print(json.dumps(_one_shot_error_payload("", str(exc)), ensure_ascii=False))
+            else:
+                err_console.print(str(exc), style="red", markup=False)
+            raise SystemExit(1) from None
     json_output = bool(args.json and args.prompt is not None)
 
     if args.save_provider:

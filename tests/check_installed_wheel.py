@@ -47,6 +47,7 @@ def main():
         assert "--file" in help_result.stdout
         assert "--tool" in help_result.stdout
         assert "--skill" in help_result.stdout
+        assert "--prompt-file" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -112,6 +113,28 @@ def main():
         assert missing_key_payload["prompt"] == "hi"
         assert "No API key found" in missing_key_payload["error"]
         assert missing_key_payload["tool_calls"] == [] and missing_key_payload["usage"] is None
+        prompt_file = Path(work) / "prompt.txt"
+        prompt_file.write_text("Review this diff\n", encoding="utf-8")
+        prompt_file_result = subprocess.run(
+            [cli, "--prompt-file", str(prompt_file), "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert prompt_file_result.returncode == 1 and not prompt_file_result.stderr
+        prompt_file_payload = json.loads(prompt_file_result.stdout)
+        assert prompt_file_payload["prompt"] == "Review this diff"
+        assert "No API key found" in prompt_file_payload["error"]
+        stdin_result = subprocess.run(
+            [cli, "--prompt-file", "-", "--json"], cwd=work, env=env, input="From stdin\n",
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert stdin_result.returncode == 1 and not stdin_result.stderr
+        assert json.loads(stdin_result.stdout)["prompt"] == "From stdin"
+        prompt_file_conflict = subprocess.run(
+            [cli, "-p", "go", "--prompt-file", str(prompt_file)], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert prompt_file_conflict.returncode == 2
+        assert "--prompt-file cannot be combined with --prompt" in prompt_file_conflict.stderr
         oneshot_parse_error = subprocess.run(
             [cli, "--json"], cwd=work, env=env,
             capture_output=True, text=True, check=False, timeout=20,
