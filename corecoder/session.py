@@ -593,7 +593,7 @@ _FAILURE_PREFIXES = (
     "Sub-agent skipped:",
     "⚠ Blocked:",
 )
-_EXIT_CODE_RE = re.compile(r"\[exit code: (-?\d+)]")
+_EXIT_CODE_RE = re.compile(r"(?:^|\n)\[exit code: (-?\d+)]\Z")
 
 
 def tool_failures(messages: list[dict]) -> list[ToolFailure]:
@@ -616,9 +616,11 @@ def tool_failures(messages: list[dict]) -> list[ToolFailure]:
             content = reply.get("content")
             if tool is None or not isinstance(content, str):
                 continue
+            # Bash appends its exit status as the last line. Other tool
+            # results (and earlier shell output) can contain this text verbatim.
             exit_codes = {
                 int(raw) for raw in _EXIT_CODE_RE.findall(content) if int(raw) != 0
-            }
+            } if tool == "bash" else set()
             if not exit_codes and not content.startswith(_FAILURE_PREFIXES):
                 continue
             count, codes = counts.setdefault(tool, [0, set()])
