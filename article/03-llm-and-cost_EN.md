@@ -185,7 +185,7 @@ Of course this is only an estimate; the price table goes stale, and cache discou
 
 ## Where config comes from
 
-Finally, a thread through `config.py` (193 lines). It resolves saved provider defaults, environment variables and explicit CLI values with a sensible priority:
+Finally, a thread through `config.py` (208 lines). It resolves saved provider defaults, environment variables and explicit CLI values with a sensible priority:
 
 ```python
 api_key = (

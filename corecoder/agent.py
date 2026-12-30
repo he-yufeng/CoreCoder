@@ -47,6 +47,7 @@ class Agent:
         # finish_reason of the model reply that ended the last chat() turn
         # ("length" means the answer was cut off at max_tokens)
         self.last_finish_reason: str | None = None
+        self.round_limit_reached = False
 
         # wire up sub-agent capability
         for t in self.tools:
@@ -76,6 +77,7 @@ class Agent:
         """Process one user message. May involve multiple LLM/tool rounds."""
         self.messages.append({"role": "user", "content": user_input})
         self.last_finish_reason = None
+        self.round_limit_reached = False
         self.context.maybe_compress(self.messages, self.llm)
 
         for _ in range(self.max_rounds):
@@ -147,6 +149,7 @@ class Agent:
             # compress if tool outputs are big
             self.context.maybe_compress(self.messages, self.llm)
 
+        self.round_limit_reached = True
         return "(reached maximum tool-call rounds)"
 
     def _pre_hooks(self, tc) -> str | None:
