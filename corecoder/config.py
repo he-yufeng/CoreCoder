@@ -152,6 +152,19 @@ def _optional_budget():
     return value
 
 
+def _max_rounds() -> int:
+    raw = os.getenv("CORECODER_MAX_ROUNDS")
+    if raw is None or not raw.strip():
+        return 50
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("CORECODER_MAX_ROUNDS must be a positive integer") from exc
+    if value < 1:
+        raise ValueError("CORECODER_MAX_ROUNDS must be a positive integer")
+    return value
+
+
 @dataclass
 class Config:
     model: str = "gpt-5.5"
@@ -163,6 +176,7 @@ class Config:
     provider: str = "openai"
     fallback_models: tuple[str, ...] = ()
     max_cost_usd: float | None = None
+    max_rounds: int = 50
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -190,4 +204,5 @@ class Config:
                 if model.strip()
             ),
             max_cost_usd=_optional_budget(),
+            max_rounds=_max_rounds(),
         )

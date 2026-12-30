@@ -185,7 +185,7 @@ Tokens: 12043 prompt + 3201 completion = 15244 total  (~$0.0621)
 
 ## 配置从哪来
 
-最后串一下 `config.py`（193 行）。它按合理顺序解析保存的 provider 默认值、环境变量和显式命令行参数：
+最后串一下 `config.py`（208 行）。它按合理顺序解析保存的 provider 默认值、环境变量和显式命令行参数：
 
 ```python
 api_key = (

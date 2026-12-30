@@ -48,6 +48,7 @@ def main():
         assert "--tool" in help_result.stdout
         assert "--skill" in help_result.stdout
         assert "--prompt-file" in help_result.stdout
+        assert "--max-rounds" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -924,6 +925,7 @@ def main():
                     str(checkout / "tests/test_session_prune.py"),
                     str(checkout / "tests/test_checkpoint_discard.py"),
                     str(checkout / "tests/test_budget.py"),
+                    str(checkout / "tests/test_run_limits.py"),
                     str(checkout / "tests/test_multi_agent.py"),
                     str(checkout / "tests/test_instructions.py"),
                     str(checkout / "tests/test_skills.py"),

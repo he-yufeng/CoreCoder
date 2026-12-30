@@ -106,6 +106,7 @@ def _parse_args():
     )
     p.add_argument("--demo", action="store_true", help="Run the offline scripted demo (no API key needed)")
     p.add_argument("--repo-map", action="store_true", help="Add a bounded repository file and Python symbol map to the system prompt")
+    p.add_argument("--max-rounds", type=int, metavar="N", help="Stop a turn after N model/tool rounds (default: $CORECODER_MAX_ROUNDS or 50)")
     p.add_argument("-r", "--resume", metavar="ID", help="Resume a saved session")
     sessions = p.add_mutually_exclusive_group()
     sessions.add_argument(
@@ -177,6 +178,8 @@ def _parse_args():
     p.add_argument("--usage", action="store_true", help="With --inspect-session, show recorded token usage and estimated cost offline")
     p.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
     args = p.parse_args()
+    if args.max_rounds is not None and args.max_rounds < 1:
+        p.error("--max-rounds must be a positive integer")
     if args.prompt_file is not None and args.prompt is not None:
         p.error("--prompt-file cannot be combined with --prompt")
     has_prompt = args.prompt is not None or args.prompt_file is not None
@@ -1156,7 +1159,7 @@ def main():
         saved = _require_saved_session(session_id) if session_id is not None else None
     try:
         config = Config.from_env()
-    except ProviderConfigError as exc:
+    except (ProviderConfigError, ValueError) as exc:
         if json_output:
             print(json.dumps(_one_shot_error_payload(args.prompt, str(exc)), ensure_ascii=False))
             raise SystemExit(1) from None
@@ -1174,6 +1177,8 @@ def main():
         config.provider = args.provider
     if args.api_key:
         config.api_key = args.api_key
+    if args.max_rounds is not None:
+        config.max_rounds = args.max_rounds
 
     if json_output:
         try:
@@ -1250,6 +1255,7 @@ def main():
             llm=llm,
             tools=[*ALL_TOOLS, *load_mcp_tools()],
             max_context_tokens=config.max_context_tokens,
+            max_rounds=config.max_rounds,
             permission=permission,
             hooks=load_hooks(),
             project_instructions=project_instructions,
@@ -1366,11 +1372,17 @@ def _run_once(agent: Agent, prompt: str, *, json_output: bool = False, message: 
             ), ensure_ascii=False))
             sys.exit(1)
         truncated = getattr(agent, "last_finish_reason", None) == "length"
-        error = "the reply hit the max_tokens limit and is incomplete." if truncated else None
+        round_limited = getattr(agent, "round_limit_reached", False)
+        if round_limited:
+            error = "the agent reached the max_rounds limit and is incomplete."
+        elif truncated:
+            error = "the reply hit the max_tokens limit and is incomplete."
+        else:
+            error = None
         print(json.dumps(_one_shot_payload(
             agent, prompt, text or "", error=error, tool_calls=tool_calls,
         ), ensure_ascii=False))
-        if truncated:
+        if error is not None:
             sys.exit(1)
         return
 
@@ -1384,6 +1396,13 @@ def _run_once(agent: Agent, prompt: str, *, json_output: bool = False, message: 
         console.print(f"\n[red]Error: {e}[/red]")
         sys.exit(1)
     print()
+    if getattr(agent, "round_limit_reached", False):
+        err_console.print(
+            "Error: the agent reached the max_rounds limit and is incomplete.",
+            style="red",
+            markup=False,
+        )
+        sys.exit(1)
     if getattr(agent, "last_finish_reason", None) == "length":
         err_console.print(
             "Error: the reply hit the max_tokens limit and is incomplete.",
@@ -1728,6 +1747,8 @@ def _repl(agent: Agent, config: Config, *, session_id: str | None = None):
             else:
                 # response wasn't streamed (came after tool calls)
                 console.print(Markdown(response))
+            if getattr(agent, "round_limit_reached", False):
+                console.print("[yellow]The agent reached the max_rounds limit and is incomplete.[/yellow]")
             if getattr(agent, "last_finish_reason", None) == "length":
                 console.print("[yellow]The reply hit the max_tokens limit and is incomplete.[/yellow]")
         except KeyboardInterrupt:
