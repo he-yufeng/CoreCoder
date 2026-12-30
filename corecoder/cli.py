@@ -149,8 +149,14 @@ def _parse_args():
     sessions.add_argument("--permissions", action="store_true", help="List tools saved with always-allow consent offline")
     sessions.add_argument("--revoke-tool", metavar="TOOL", help="Remove a tool from the saved always-allow list offline")
     p.add_argument("--title", help="Title for --rename-session; an empty value clears it")
-    p.add_argument("--since", metavar="DATE", help="With --usage-report or --list-sessions, include sessions saved on or after this YYYY-MM-DD date")
-    p.add_argument("--until", metavar="DATE", help="With --usage-report or --list-sessions, include sessions saved on or before this YYYY-MM-DD date")
+    p.add_argument("--since", metavar="DATE", help=(
+        "With --usage-report, --list-sessions, --prune-sessions, --export-all-sessions "
+        "or --backup-sessions, include sessions saved on or after this YYYY-MM-DD date"
+    ))
+    p.add_argument("--until", metavar="DATE", help=(
+        "With --usage-report, --list-sessions, --prune-sessions, --export-all-sessions "
+        "or --backup-sessions, include sessions saved on or before this YYYY-MM-DD date"
+    ))
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
     p.add_argument("--by-project", action="store_true", help="With --usage-report, also group recorded usage by session working directory")
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
@@ -262,10 +268,16 @@ def _parse_args():
         p.error("--continue cannot be combined with --resume")
     if args.continue_session and args.demo:
         p.error("--continue cannot be combined with --demo")
-    if args.since is not None and not (args.usage_report or args.list_sessions is not None):
-        p.error("--since requires --usage-report or --list-sessions")
-    if args.until is not None and not (args.usage_report or args.list_sessions is not None):
-        p.error("--until requires --usage-report or --list-sessions")
+    if args.since is not None and not (
+        args.usage_report or args.list_sessions is not None or args.prune_sessions is not None
+        or args.export_all_sessions is not None or args.backup_sessions is not None
+    ):
+        p.error("--since requires --usage-report, --list-sessions, --prune-sessions, --export-all-sessions or --backup-sessions")
+    if args.until is not None and not (
+        args.usage_report or args.list_sessions is not None or args.prune_sessions is not None
+        or args.export_all_sessions is not None or args.backup_sessions is not None
+    ):
+        p.error("--until requires --usage-report, --list-sessions, --prune-sessions, --export-all-sessions or --backup-sessions")
     if args.daily and not args.usage_report:
         p.error("--daily requires --usage-report")
     if args.by_project and not args.usage_report:
@@ -907,6 +919,8 @@ def main():
                 args.prune_sessions,
                 cwd=Path.cwd() if args.here else None,
                 tag=args.tag,
+                since=args.since,
+                until=args.until,
                 dry_run=args.dry_run,
             )
         except ValueError as exc:
@@ -1042,7 +1056,10 @@ def main():
     if args.export_all_sessions is not None:
         destination = Path(args.export_all_sessions)
         try:
-            records = export_all_sessions(destination, cwd=Path.cwd() if args.here else None)
+            records = export_all_sessions(
+                destination, cwd=Path.cwd() if args.here else None,
+                since=args.since, until=args.until,
+            )
         except (OSError, ValueError) as exc:
             err_console.print(f"Could not export sessions: {exc}", style="red", markup=False)
             raise SystemExit(1) from None
@@ -1052,7 +1069,10 @@ def main():
     if args.backup_sessions is not None:
         destination = Path(args.backup_sessions)
         try:
-            records = backup_all_sessions(destination, cwd=Path.cwd() if args.here else None)
+            records = backup_all_sessions(
+                destination, cwd=Path.cwd() if args.here else None,
+                since=args.since, until=args.until,
+            )
         except (OSError, TypeError, ValueError) as exc:
             err_console.print(f"Could not back up sessions: {exc}", style="red", markup=False)
             raise SystemExit(1) from None

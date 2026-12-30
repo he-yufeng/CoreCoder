@@ -385,17 +385,19 @@ class PruneReport:
 
 def prune_sessions(
     keep: int, *, cwd: Path | None = None, tag: str | None = None,
-    dry_run: bool = False,
+    since: str | None = None, until: str | None = None, dry_run: bool = False,
 ) -> PruneReport:
     """Delete oldest unpinned matching archives, keeping the newest ``keep``.
 
-    Pinned archives are never deleted and do not count toward ``keep``. ``cwd``
-    and ``tag`` restrict the match to the same records that ``--list-sessions``
-    would show. Unreadable archives are skipped and left untouched. A dry run
-    reports the same selection without deleting anything.
+    Pinned archives are never deleted and do not count toward ``keep``. ``cwd``,
+    ``tag`` and an inclusive saved-date window restrict the match to the same
+    records that ``--list-sessions`` would show. Unreadable archives are skipped
+    and left untouched. A dry run reports the same selection without deleting
+    anything.
     """
     if keep < 0:
         raise ValueError("keep must be zero or positive")
+    since_value, until_value = _window_bounds(since, until)
     wanted_tag = _validate_session_tag(tag).casefold() if tag is not None else None
     matched: list[SavedSession] = []
     skipped = 0
@@ -407,6 +409,8 @@ def prune_sessions(
             saved = read_session(path.stem)
         except (ValueError, OSError):
             skipped += 1
+            continue
+        if not _in_saved_date_window(saved.saved_at, since_value, until_value):
             continue
         if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
             continue
@@ -790,14 +794,8 @@ def list_sessions(
             saved = read_session(f.stem)
         except (ValueError, OSError):
             continue
-        if since_value is not None or until_value is not None:
-            saved_date = _saved_date(saved.saved_at)
-            if saved_date is None:
-                continue
-            if since_value is not None and saved_date < since_value:
-                continue
-            if until_value is not None and saved_date > until_value:
-                continue
+        if not _in_saved_date_window(saved.saved_at, since_value, until_value):
+            continue
         if pinned and not saved.pinned_at:
             continue
         if wanted_tag is not None and wanted_tag not in {item.casefold() for item in saved.tags}:
@@ -939,6 +937,17 @@ def _window_bounds(since: str | None, until: str | None) -> tuple[str | None, st
     return since_value, until_value
 
 
+def _in_saved_date_window(saved_at: str, since: str | None, until: str | None) -> bool:
+    if since is None and until is None:
+        return True
+    saved_date = _saved_date(saved_at)
+    if saved_date is None:
+        return False
+    if since is not None and saved_date < since:
+        return False
+    return until is None or saved_date <= until
+
+
 def _saved_date(saved_at: str) -> str | None:
     text = saved_at[:10]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
@@ -1055,14 +1064,8 @@ def session_usage_report(
             saved = read_session(metadata["id"])
         except (ValueError, OSError):
             continue
-        if since_value is not None or until_value is not None:
-            saved_date = _saved_date(saved.saved_at)
-            if saved_date is None:
-                continue
-            if since_value is not None and saved_date < since_value:
-                continue
-            if until_value is not None and saved_date > until_value:
-                continue
+        if not _in_saved_date_window(saved.saved_at, since_value, until_value):
+            continue
         if saved.usage is None:
             without_usage += 1
             continue
@@ -1085,7 +1088,10 @@ def session_usage_report(
     )
 
 
-def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
+def export_all_sessions(
+    destination: Path, *, cwd: Path | None = None,
+    since: str | None = None, until: str | None = None,
+) -> list[dict]:
     """Write every retained dialogue and an index into a new directory atomically."""
     destination = destination.resolve()
     if destination.exists() or destination.is_symlink():
@@ -1094,7 +1100,7 @@ def export_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[d
     staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
     try:
         records = []
-        for metadata in list_sessions(cwd=cwd, limit=None):
+        for metadata in list_sessions(cwd=cwd, since=since, until=until, limit=None):
             saved = read_session(metadata["id"])
             filename = f"{saved.session_id}.md"
             (staging / filename).write_text(saved.to_markdown(), encoding="utf-8")
@@ -1125,7 +1131,10 @@ class RestoreReport:
     skipped: int
 
 
-def backup_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[dict]:
+def backup_all_sessions(
+    destination: Path, *, cwd: Path | None = None,
+    since: str | None = None, until: str | None = None,
+) -> list[dict]:
     """Copy readable session archives byte-for-byte and an index into a new directory atomically."""
     destination = destination.resolve()
     if destination.exists() or destination.is_symlink():
@@ -1134,7 +1143,7 @@ def backup_all_sessions(destination: Path, *, cwd: Path | None = None) -> list[d
     staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
     try:
         records = []
-        for metadata in list_sessions(cwd=cwd, limit=None):
+        for metadata in list_sessions(cwd=cwd, since=since, until=until, limit=None):
             session_id = metadata["id"]
             raw = _session_path(session_id).read_bytes()
             saved = _parse_session_data(session_id, json.loads(raw.decode("utf-8")))

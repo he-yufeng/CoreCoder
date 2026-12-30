@@ -116,7 +116,8 @@ def test_date_window_requires_usage_report_or_list_sessions(
     result = capsys.readouterr()
     assert error.value.code == 2
     assert result.out == ""
-    assert "--usage-report or --list-sessions" in result.err
+    assert "--usage-report" in result.err and "--list-sessions" in result.err
+    assert "--prune-sessions" in result.err and "--backup-sessions" in result.err
     assert (isolated_sessions / "one.json").read_bytes() == before
 
 
