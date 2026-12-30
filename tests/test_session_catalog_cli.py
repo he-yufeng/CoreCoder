@@ -1427,7 +1427,9 @@ def test_usage_report_rejects_bad_window_and_requires_usage_report(isolated_sess
         with pytest.raises(SystemExit) as error:
             cli.main()
         assert error.value.code == 2
-        assert "requires --usage-report or --list-sessions" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "requires --usage-report" in err and "--list-sessions" in err
+        assert "--prune-sessions" in err and "--backup-sessions" in err
 
     for argv in (
         ["corecoder", "--usage-report", "--since", "2026-2-1"],

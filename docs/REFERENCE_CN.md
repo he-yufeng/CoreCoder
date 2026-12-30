@@ -102,7 +102,7 @@ corecoder --rename-session ID --title ""
 
 不再需要的存档可以用 `corecoder --delete-session ID` 删除。命令先确认存档能正常读取，再只移除 `~/.corecoder/sessions` 里那一个文件；存档不存在或无法读取时会退出 1 且不删除任何东西，其他存档和 undo 快照都不受影响。整个过程离线完成，不需要 API key。
 
-要清理越来越多的历史存档，可以运行 `corecoder --prune-sessions KEEP`：删除最旧的未置顶存档，只保留最新的 KEEP 个未置顶匹配项；已置顶的存档永不删除，也不计入 KEEP。`--dry-run` 只列出将删除的 ID 而不删除，`--here` 和 `--tag TAG` 用来限定匹配范围，`--json` 返回 matched、kept、removed、failed 等字段。无法读取的存档会统计并原样保留，命令不会打印消息预览或正文。
+要清理越来越多的历史存档，可以运行 `corecoder --prune-sessions KEEP`：删除最旧的未置顶存档，只保留最新的 KEEP 个未置顶匹配项；已置顶的存档永不删除，也不计入 KEEP。`--dry-run` 只列出将删除的 ID 而不删除，`--here`、`--tag TAG` 和包含两端的 `--since`/`--until` 保存日期窗口用来限定匹配范围，`--json` 返回 matched、kept、removed、failed 等字段。启用日期窗口时，保存日期未知的存档不参与匹配。无法读取的存档会统计并原样保留，命令不会打印消息预览或正文。
 
 来回切换仓库时，用 `corecoder --list-sessions --here`，或者在交互界面输入 `/sessions --here`，只找从这个目录启动后保存的会话。`/save` 记的是启动交互界面时的目录，不是 Bash 工具最后一次 `cd` 的位置。筛选按目录精确匹配，先筛再取 20 条，可以和搜索词及 `--json` 一起用。没有目录记录的旧档仍能从全量清单找到；会话分支沿用源存档的目录，续聊不会替你切目录。
 
@@ -126,9 +126,9 @@ corecoder --rename-session ID --title ""
 
 想复盘对话但不想继续运行时，用 `corecoder --export-session ID > dialogue.md` 导出 UTF-8 Markdown。它按原序保留存档里仍有的用户和助手正文，不包括内部摘要和结构化工具数据，不修改存档，也不用 API key。已经被压缩掉的回合不会恢复，正文也不会自动脱敏。加 `--format json` 可导出同一份保留对话的机器可读对象：`session_id`、`model`、`saved_at`、可选 `cwd` 和 `title`，以及按原序排列的 `role`/`content` 消息列表。JSON 与 Markdown 的省略范围一致，`--format` 只能和 `--export-session` 一起使用。
 
-需要可读的 Markdown 归档时，用 `corecoder --export-all-sessions ./session-backup`。每份能读取的存档各生成一个 Markdown 文件，另写 `index.json`，记录 ID、模型、保存时间、文件名、存档消息数和保留回合数。加 `--here` 只导出当前目录记录的会话。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布，已有路径绝不替换，导出失败也不会留下发布到一半的备份。原存档不变，正文同样不会自动脱敏。
+需要可读的 Markdown 归档时，用 `corecoder --export-all-sessions ./session-backup`。每份能读取的存档各生成一个 Markdown 文件，另写 `index.json`，记录 ID、模型、保存时间、文件名、存档消息数和保留回合数。加 `--here` 只导出当前目录记录的会话，`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不导出。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布，已有路径绝不替换，导出失败也不会留下发布到一半的备份。原存档不变，正文同样不会自动脱敏。
 
-想连同置顶、标题、目录、用量计数以及当前版本还不认识的字段一起备份原始存档，用 `corecoder --backup-sessions ./session-backup`。命令把每份能读取的 `ID.json` 逐字节复制过去，并写一份 `index.json`，记录每个 ID、模型、保存时间、文件名、SHA-256、字节数、存档消息数和保留回合数。加 `--here` 只备份当前目录记录的会话。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布。恢复时用 `corecoder --restore-sessions ./session-backup`，把缺少的存档写回本地会话目录。命令先验证全部存档和校验和，再开始写入；缺少的 ID 逐字节补回，已有存档直接跳过，不覆盖。两个命令都离线工作，不改消息正文，也不打印对话。
+想连同置顶、标题、目录、用量计数以及当前版本还不认识的字段一起备份原始存档，用 `corecoder --backup-sessions ./session-backup`。命令把每份能读取的 `ID.json` 逐字节复制过去，并写一份 `index.json`，记录每个 ID、模型、保存时间、文件名、SHA-256、字节数、存档消息数和保留回合数。加 `--here` 只备份当前目录记录的会话，`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不备份。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布。恢复时用 `corecoder --restore-sessions ./session-backup`，把缺少的存档写回本地会话目录。命令先验证全部存档和校验和，再开始写入；缺少的 ID 逐字节补回，已有存档直接跳过，不覆盖。两个命令都离线工作，不改消息正文，也不打印对话。
 
 如果最后一次的方案走偏了，可以在那条请求之前另存一份，再换个问法，不把第一次的回答带给模型。比如原档显示 `Retained turns: 3`：
 

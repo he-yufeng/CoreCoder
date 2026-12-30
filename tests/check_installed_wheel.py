@@ -318,6 +318,23 @@ def main():
             cwd=work, env=env, capture_output=True, text=True, check=False, timeout=20,
         )
         assert bad_window.returncode == 2 and "since must be YYYY-MM-DD" in bad_window.stderr
+        older = sessions / "older-session.json"
+        older.write_text(json.dumps({
+            "model": "fixture-model",
+            "saved_at": "2026-01-15 00:00:00",
+            "messages": [],
+        }), encoding="utf-8")
+        prune_dated = subprocess.run(
+            [cli, "--prune-sessions", "0", "--since", "2026-02-01", "--until", "2026-02-01", "--dry-run", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not prune_dated.stderr
+        prune_payload = json.loads(prune_dated.stdout)
+        assert prune_payload["matched"] == 1
+        assert prune_payload["would_remove"] == ["dated-session"]
+        assert prune_payload["removed"] == []
+        assert (sessions / "dated-session.json").exists() and older.exists()
+        older.unlink()
         (sessions / "dated-session.json").unlink()
         tool_activity = subprocess.run(
             [cli, "--inspect-session", "activity-session", "--tool-activity", "--json"], cwd=work, env=env,
