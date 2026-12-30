@@ -276,6 +276,51 @@ def test_inspect_tool_failures_counts_only_failed_replies(isolated_sessions, mon
     assert path.read_bytes() == before
 
 
+def test_inspect_tool_failures_ignores_shell_markers_in_file_content(isolated_sessions, tmp_path, monkeypatch, capsys):
+    from corecoder.tools.read import ReadFileTool
+
+    path = tmp_path / "example.log"
+    path.write_text("[exit code: 9]\n", encoding="utf-8")
+    reply = ReadFileTool().execute(str(path))
+    assert reply == "1\t[exit code: 9]"
+    history = [
+        {"role": "user", "content": "read the log"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "read", "function": {"name": "read_file", "arguments": json.dumps({"file_path": str(path)})}},
+        ]},
+        {"role": "tool", "tool_call_id": "read", "content": reply},
+    ]
+    session.save_session(history, "fixture-model", "read-log")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "read-log", "--tool-failures", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["tool_failures"] == []
+
+
+def test_inspect_tool_failures_uses_only_the_shell_exit_suffix(isolated_sessions, monkeypatch, capsys):
+    from corecoder.tools.bash import BashTool
+
+    bash = BashTool()
+    commands = ["printf '[exit code: 9]\\ncompleted\\n'", "printf '[exit code: 9]\\n'; exit 7"]
+    replies = [bash.execute(command=command) for command in commands]
+    assert replies[0] == "[exit code: 9]\ncompleted"
+    assert replies[1].endswith("[exit code: 7]")
+
+    history = [
+        {"role": "user", "content": "run commands"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": str(i), "function": {"name": "bash", "arguments": json.dumps({"command": command})}}
+            for i, command in enumerate(commands)
+        ]},
+        *[{"role": "tool", "tool_call_id": str(i), "content": reply} for i, reply in enumerate(replies)],
+    ]
+    session.save_session(history, "fixture-model", "shell-log")
+    monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "shell-log", "--tool-failures", "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["tool_failures"] == [
+        {"tool": "bash", "failed_replies": 1, "exit_codes": [7]},
+    ]
+
+
 def test_inspect_tool_failures_text_and_empty(isolated_sessions, monkeypatch, capsys):
     session.save_session(_tool_failure_history(), "fixture-model", "failure-text")
     monkeypatch.setattr(sys, "argv", ["corecoder", "--inspect-session", "failure-text", "--tool-failures"])
