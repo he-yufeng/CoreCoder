@@ -46,6 +46,8 @@ def main():
         assert "--untag-session" in help_result.stdout
         assert "--file" in help_result.stdout
         assert "--tool" in help_result.stdout
+        assert "--sort" in help_result.stdout
+        assert "--limit" in help_result.stdout
         assert "--skill" in help_result.stdout
         assert "--prompt-file" in help_result.stdout
         assert "--max-rounds" in help_result.stdout
@@ -325,6 +327,26 @@ def main():
             "saved_at": "2026-01-15 00:00:00",
             "messages": [],
         }), encoding="utf-8")
+        sorted_saved = subprocess.run(
+            [cli, "--list-sessions", "--sort", "saved", "--limit", "2", "--since", "2025-12-01",
+             "--until", "2026-02-28", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not sorted_saved.stderr
+        assert [row["id"] for row in json.loads(sorted_saved.stdout)] == ["dated-session", "older-session"]
+        sorted_oldest = subprocess.run(
+            [cli, "--list-sessions", "--sort", "oldest", "--limit", "0", "--json"],
+            cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not sorted_oldest.stderr
+        assert [row["id"] for row in json.loads(sorted_oldest.stdout)] == [
+            "wheel-session", "older-session", "dated-session", "project-session", "activity-session",
+        ]
+        bad_limit = subprocess.run(
+            [cli, "--list-sessions", "--limit", "-1"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert bad_limit.returncode == 2 and "--limit must be zero or positive" in bad_limit.stderr
         prune_dated = subprocess.run(
             [cli, "--prune-sessions", "0", "--since", "2026-02-01", "--until", "2026-02-01", "--dry-run", "--json"],
             cwd=work, env=env, capture_output=True, text=True, check=True, timeout=20,
@@ -922,6 +944,7 @@ def main():
                     str(checkout / "tests/test_mcp_resources.py"),
                     str(checkout / "tests/test_session_lifecycle.py"),
                     str(checkout / "tests/test_session_continue_cli.py"),
+                    str(checkout / "tests/test_session_list_sort_limit.py"),
                     str(checkout / "tests/test_session_prune.py"),
                     str(checkout / "tests/test_checkpoint_discard.py"),
                     str(checkout / "tests/test_budget.py"),
@@ -960,6 +983,7 @@ def main():
                       "repoMapOk": repo_map_ok,
                       "sessionCatalogExit": catalog.returncode,
                       "sessionFilterExit": filtered.returncode, "sessionHereExit": here.returncode,
+                      "sessionSortExit": sorted_saved.returncode, "sessionLimitExit": sorted_oldest.returncode,
                       "sessionInspectExit": inspected.returncode, "sessionInspectJsonExit": inspected_json.returncode,
                       "sessionRenameExit": renamed.returncode, "sessionTitleCatalogExit": titled_catalog.returncode,
                       "sessionTitleInspectExit": titled_inspect.returncode, "sessionTitleClearExit": cleared.returncode,

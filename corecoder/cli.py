@@ -171,6 +171,8 @@ def _parse_args():
     p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
     p.add_argument("--file", metavar="PATH", help="With --list-sessions, show only sessions that requested PATH with read_file, write_file or edit_file")
     p.add_argument("--tool", metavar="NAME", help="With --list-sessions, show only sessions that requested TOOL")
+    p.add_argument("--sort", choices=["id", "saved", "oldest"], help="With --list-sessions, order by session id (default), newest saved time, or oldest saved time")
+    p.add_argument("--limit", type=int, metavar="N", help="With --list-sessions, show at most N matches; 0 shows all (default 20)")
     p.add_argument("--context", action="store_true", help="With --inspect-session, estimate the saved context by component")
     p.add_argument("--file-activity", action="store_true", help="With --inspect-session, summarize saved file requests offline")
     p.add_argument("--tool-activity", action="store_true", help="With --inspect-session, summarize saved tool requests offline")
@@ -223,6 +225,13 @@ def _parse_args():
         args.tool = args.tool.strip()
         if not args.tool:
             p.error("--tool must not be empty")
+    if args.sort is not None and args.list_sessions is None:
+        p.error("--sort requires --list-sessions")
+    if args.limit is not None:
+        if args.list_sessions is None:
+            p.error("--limit requires --list-sessions")
+        if args.limit < 0:
+            p.error("--limit must be zero or positive")
     if args.json and args.undo_checkpoints is not None:
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.discard_checkpoints is not None:
@@ -366,10 +375,11 @@ def _show_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
     pinned: bool = False, tag: str | None = None, file_path: str | None = None,
     tool: str | None = None, since: str | None = None, until: str | None = None,
+    sort: str = "id", limit: int | None = 20,
 ):
     sessions = list_sessions(
         query, cwd=cwd, search_content=search_content, pinned=pinned, tag=tag, file_path=file_path,
-        tool=tool, since=since, until=until,
+        tool=tool, since=since, until=until, sort=sort, limit=limit,
     )
     if not sessions:
         if pinned or tag is not None or file_path is not None or tool is not None or since is not None or until is not None:
@@ -958,18 +968,20 @@ def main():
 
     if args.list_sessions is not None:
         cwd = Path.cwd() if args.here else None
+        sort = args.sort or "id"
+        limit = 20 if args.limit is None else args.limit
         try:
             if args.json:
                 print(json.dumps(list_sessions(
                     args.list_sessions, cwd=cwd, search_content=args.search_content,
                     pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
-                    since=args.since, until=args.until,
+                    since=args.since, until=args.until, sort=sort, limit=limit,
                 )))
             else:
                 _show_sessions(
                     args.list_sessions, cwd=cwd, search_content=args.search_content,
                     pinned=args.pinned, tag=args.tag, file_path=args.file, tool=args.tool,
-                    since=args.since, until=args.until,
+                    since=args.since, until=args.until, sort=sort, limit=limit,
                 )
         except ValueError as exc:
             err_console.print(str(exc), style="red", markup=False)
