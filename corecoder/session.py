@@ -929,6 +929,21 @@ class UsageModel:
 
 
 @dataclass(frozen=True)
+class UsageTag:
+    """Recorded token usage for one session tag, or untagged sessions."""
+
+    tag: str | None
+    sessions: int
+    prompt_tokens: int
+    completion_tokens: int
+    models: dict[str, tuple[int, int]]
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
 class UsageReport:
     """Recorded token usage summed across saved sessions."""
 
@@ -1072,14 +1087,52 @@ def usage_by_model(sessions: list[SavedSession]) -> list[UsageModel]:
     return entries
 
 
+def usage_by_tag(sessions: list[SavedSession]) -> list[UsageTag]:
+    """Group saved usage by each session tag, largest total first.
+
+    Sessions with multiple tags count once under every tag, so row totals can
+    exceed the report total. Sessions without tags are grouped under ``None``
+    after the tagged rows.
+    """
+    tags: dict[str | None, dict] = {}
+    for saved in sessions:
+        if saved.usage is None:
+            continue
+        keys: tuple[str | None, ...] = saved.tags or (None,)
+        for key in keys:
+            bucket = tags.setdefault(key, {
+                "sessions": 0, "prompt_tokens": 0, "completion_tokens": 0, "models": {},
+            })
+            bucket["sessions"] += 1
+            bucket["prompt_tokens"] += saved.usage.prompt_tokens
+            bucket["completion_tokens"] += saved.usage.completion_tokens
+            for model, (prompt, completion) in saved.usage.models.items():
+                old_prompt, old_completion = bucket["models"].get(model, (0, 0))
+                bucket["models"][model] = (old_prompt + prompt, old_completion + completion)
+    entries = [
+        UsageTag(
+            tag=tag,
+            sessions=bucket["sessions"],
+            prompt_tokens=bucket["prompt_tokens"],
+            completion_tokens=bucket["completion_tokens"],
+            models=dict(sorted(bucket["models"].items())),
+        )
+        for tag, bucket in tags.items()
+    ]
+    entries.sort(key=lambda entry: (entry.tag is None, -entry.total_tokens, (entry.tag or "").casefold(), entry.tag or ""))
+    return entries
+
+
 def session_usage_report(
     *, cwd: Path | None = None, since: str | None = None, until: str | None = None,
+    tag: str | None = None,
 ) -> UsageReport:
     """Collect saved sessions with recorded usage, newest first.
 
     An optional inclusive ``since`` / ``until`` date window (YYYY-MM-DD)
     filters sessions by their saved date. Sessions with unknown saved dates
-    are left out when a window is active.
+    are left out when a window is active. An optional ``tag`` keeps only
+    sessions carrying that tag (case-insensitive, like ``--list-sessions``).
     """
     since_value, until_value = _window_bounds(since, until)
     sessions: list[SavedSession] = []
@@ -1087,7 +1140,7 @@ def session_usage_report(
     prompt_tokens = 0
     completion_tokens = 0
     models: dict[str, tuple[int, int]] = {}
-    for metadata in list_sessions(cwd=cwd, limit=None):
+    for metadata in list_sessions(cwd=cwd, tag=tag, limit=None):
         try:
             saved = read_session(metadata["id"])
         except (ValueError, OSError):

@@ -68,6 +68,7 @@ from .session import (
     usage_by_day,
     usage_by_model,
     usage_by_project,
+    usage_by_tag,
     usage_snapshot,
 )
 from .skills import SkillError, compose_skill_prompt
@@ -161,6 +162,7 @@ def _parse_args():
     p.add_argument("--daily", action="store_true", help="With --usage-report, also group recorded usage by saved date")
     p.add_argument("--by-project", action="store_true", help="With --usage-report, also group recorded usage by session working directory")
     p.add_argument("--by-model", action="store_true", help="With --usage-report, also group recorded usage by model")
+    p.add_argument("--by-tag", action="store_true", help="With --usage-report, also group recorded usage by session tag")
     p.add_argument("--format", choices=["markdown", "json"], default="markdown", help="Output format for --export-session (default: markdown)")
     p.add_argument("--before-turn", type=int, metavar="N", help="Retained user turn to leave out (1-based, for --fork-session)")
     p.add_argument("--json", action="store_true", help="Print JSON with --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt")
@@ -168,7 +170,7 @@ def _parse_args():
     p.add_argument("--dry-run", action="store_true", help="With --prune-sessions, show what would be deleted without deleting")
     p.add_argument("--search-content", action="store_true", help="With --list-sessions QUERY, search retained dialogue")
     p.add_argument("--pinned", action="store_true", help="With --list-sessions, show only pinned sessions")
-    p.add_argument("--tag", metavar="TAG", help="With --list-sessions, show only sessions with TAG")
+    p.add_argument("--tag", metavar="TAG", help="With --list-sessions, --prune-sessions or --usage-report, select sessions with TAG")
     p.add_argument("--file", metavar="PATH", help="With --list-sessions, show only sessions that requested PATH with read_file, write_file or edit_file")
     p.add_argument("--tool", metavar="NAME", help="With --list-sessions, show only sessions that requested TOOL")
     p.add_argument("--sort", choices=["id", "saved", "oldest"], help="With --list-sessions, order by session id (default), newest saved time, or oldest saved time")
@@ -207,8 +209,8 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.tag is not None and args.list_sessions is None and args.prune_sessions is None:
-        p.error("--tag requires --list-sessions")
+    if args.tag is not None and args.list_sessions is None and args.prune_sessions is None and not args.usage_report:
+        p.error("--tag requires --list-sessions, --prune-sessions or --usage-report")
     if args.tag is not None:
         args.tag = args.tag.strip()
         if not args.tag or not args.tag.isprintable() or len(args.tag) > 32 or "," in args.tag:
@@ -296,6 +298,8 @@ def _parse_args():
         p.error("--by-project requires --usage-report")
     if args.by_model and not args.usage_report:
         p.error("--by-model requires --usage-report")
+    if args.by_tag and not args.usage_report:
+        p.error("--by-tag requires --usage-report")
     if args.format != "markdown" and args.export_session is None:
         p.error("--format requires --export-session")
     if (args.fork_session is None) != (args.before_turn is None):
@@ -444,7 +448,7 @@ def _show_usage(usage: SessionUsage | None) -> None:
         console.print(f"  {model}: {prompt} prompt + {completion} completion", markup=False)
 
 
-def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False) -> dict:
+def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False, by_tag: bool = False) -> dict:
     rows = []
     for saved in report.sessions:
         usage = saved.usage
@@ -525,10 +529,26 @@ def _usage_report_payload(report: UsageReport, *, daily: bool = False, by_projec
             }
             for model in usage_by_model(report.sessions)
         ]
+    if by_tag:
+        payload["tags"] = [
+            {
+                "tag": tag.tag,
+                "sessions": tag.sessions,
+                "prompt_tokens": tag.prompt_tokens,
+                "completion_tokens": tag.completion_tokens,
+                "total_tokens": tag.total_tokens,
+                "estimated_cost_usd": estimate_cost_for_usage(tag.models),
+                "models": {
+                    model: {"prompt_tokens": prompt, "completion_tokens": completion}
+                    for model, (prompt, completion) in tag.models.items()
+                },
+            }
+            for tag in usage_by_tag(report.sessions)
+        ]
     return payload
 
 
-def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False) -> None:
+def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: bool = False, by_model: bool = False, by_tag: bool = False) -> None:
     if not report.sessions:
         console.print("No saved sessions have recorded usage.", markup=False)
         if report.sessions_without_usage:
@@ -599,6 +619,23 @@ def _show_usage_report(report: UsageReport, *, daily: bool = False, by_project: 
                 f"  {model.model}: {model.sessions} session{'s' if model.sessions != 1 else ''}, "
                 f"{model.prompt_tokens} prompt + {model.completion_tokens} completion = "
                 f"{model.total_tokens} total, {cost_text}",
+                markup=False,
+                soft_wrap=True,
+            )
+    if by_tag:
+        console.print(
+            "Tag usage (untagged sessions last; a session with multiple tags counts once per tag):",
+            markup=False,
+            soft_wrap=True,
+        )
+        for tag in usage_by_tag(report.sessions):
+            cost = estimate_cost_for_usage(tag.models)
+            cost_text = f"~${cost:.4f}" if cost is not None else "cost unavailable"
+            label = tag.tag if tag.tag is not None else "(untagged)"
+            console.print(
+                f"  {label}: {tag.sessions} session{'s' if tag.sessions != 1 else ''}, "
+                f"{tag.prompt_tokens} prompt + {tag.completion_tokens} completion = "
+                f"{tag.total_tokens} total, {cost_text}",
                 markup=False,
                 soft_wrap=True,
             )
@@ -991,15 +1028,15 @@ def main():
     if args.usage_report:
         try:
             report = session_usage_report(
-                cwd=Path.cwd() if args.here else None, since=args.since, until=args.until,
+                cwd=Path.cwd() if args.here else None, since=args.since, until=args.until, tag=args.tag,
             )
         except ValueError as exc:
             err_console.print(str(exc), style="red", markup=False)
             raise SystemExit(2) from None
         if args.json:
-            print(json.dumps(_usage_report_payload(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model)))
+            print(json.dumps(_usage_report_payload(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model, by_tag=args.by_tag)))
         else:
-            _show_usage_report(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model)
+            _show_usage_report(report, daily=args.daily, by_project=args.by_project, by_model=args.by_model, by_tag=args.by_tag)
         return
 
     if args.inspect_session is not None:

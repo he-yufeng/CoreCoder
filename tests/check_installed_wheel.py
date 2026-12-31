@@ -493,6 +493,7 @@ def main():
             "model": "gpt-4o-mini",
             "saved_at": "2026-02-16 09:00:00",
             "cwd": str(work),
+            "tags": ["Work"],
             "messages": [{"role": "user", "content": "project check"}],
             "usage": {
                 "prompt_tokens": 40,
@@ -533,6 +534,36 @@ def main():
         assert "Model usage:" in by_model_text.stdout
         assert "gpt-4o-mini: 3 sessions, 1080 prompt + 540 completion = 1620 total, ~$" in by_model_text.stdout
         assert "project check" not in by_model_text.stdout
+        by_tag = subprocess.run(
+            [cli, "--usage-report", "--by-tag", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not by_tag.stderr
+        tag_rows = json.loads(by_tag.stdout)["tags"]
+        assert [row["tag"] for row in tag_rows] == ["Work", None]
+        assert tag_rows[0]["sessions"] == 1 and tag_rows[0]["total_tokens"] == 60
+        assert tag_rows[1]["sessions"] == 2 and tag_rows[1]["total_tokens"] == 1560
+        assert "project check" not in by_tag.stdout
+        by_tag_text = subprocess.run(
+            [cli, "--usage-report", "--by-tag"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert "Tag usage (untagged sessions last; a session with multiple tags counts once per tag):" in by_tag_text.stdout
+        assert "  Work: 1 session, 40 prompt + 20 completion = 60 total, ~$" in by_tag_text.stdout
+        assert "  (untagged): 2 sessions, 1040 prompt + 520 completion = 1560 total, ~$" in by_tag_text.stdout
+        tag_filtered = subprocess.run(
+            [cli, "--usage-report", "--tag", "work", "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        assert not tag_filtered.stderr
+        tag_filtered_payload = json.loads(tag_filtered.stdout)
+        assert [row["id"] for row in tag_filtered_payload["sessions"]] == ["project-session"]
+        assert tag_filtered_payload["totals"]["total_tokens"] == 60
+        bad_by_tag = subprocess.run(
+            [cli, "--by-tag"], cwd=work, env=env,
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+        assert bad_by_tag.returncode == 2 and "--by-tag requires --usage-report" in bad_by_tag.stderr
         bad_by_model = subprocess.run(
             [cli, "--by-model"], cwd=work, env=env,
             capture_output=True, text=True, check=False, timeout=20,
