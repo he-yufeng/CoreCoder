@@ -17,6 +17,7 @@ def isolated(tmp_path, monkeypatch):
         "CORECODER_MODEL", "OPENAI_BASE_URL", "CORECODER_BASE_URL",
         "CORECODER_MAX_TOKENS", "CORECODER_TEMPERATURE", "CORECODER_MAX_CONTEXT",
         "CORECODER_PROVIDER", "CORECODER_FALLBACK_MODELS", "CORECODER_MAX_COST_USD",
+        "CORECODER_MAX_ROUNDS",
     ):
         monkeypatch.delenv(name, raising=False)
     return tmp_path
@@ -69,6 +70,7 @@ def test_doctor_reports_local_setup_without_side_effects(isolated, monkeypatch, 
     assert report["config"]["model"] == "gpt-5.5"
     assert report["config"]["api_key"] is False
     assert report["config"]["dotenv"] is None
+    assert report["config"]["max_rounds"] == 50
     assert report["instructions"] == {
         "path": str(isolated.resolve() / "CORECODER.md"),
         "status": "loaded",
@@ -109,6 +111,7 @@ def test_doctor_reports_local_setup_without_side_effects(isolated, monkeypatch, 
     assert text.err == ""
     assert "CoreCoder" in text.out
     assert "Config: model=gpt-5.5 provider=openai" in text.out
+    assert "Max rounds: 50" in text.out
     assert "API key: missing" in text.out
     assert "Project instructions: loaded, 10 bytes" in text.out
     assert "Hooks: 1 pre, 1 post" in text.out
@@ -186,6 +189,32 @@ def test_doctor_reports_invalid_files_and_exits_nonzero(isolated, monkeypatch, c
     assert [server["valid"] for server in report["mcp"]["servers"]] == [False, False, False]
     assert report["checkpoints"]["status"] == "invalid"
     assert "secret" not in result.out and "token=x" not in result.out
+
+
+def test_doctor_reports_effective_max_rounds(isolated, monkeypatch, capsys):
+    monkeypatch.setenv("CORECODER_MAX_ROUNDS", "7")
+
+    _invoke(monkeypatch, "--doctor", "--json")
+    result = capsys.readouterr()
+    assert result.err == ""
+    assert json.loads(result.out)["config"]["max_rounds"] == 7
+
+    _invoke(monkeypatch, "--doctor")
+    text = capsys.readouterr()
+    assert text.err == ""
+    assert "Max rounds: 7" in text.out
+
+
+def test_doctor_reports_invalid_max_rounds(isolated, monkeypatch, capsys):
+    monkeypatch.setenv("CORECODER_MAX_ROUNDS", "0")
+
+    with pytest.raises(SystemExit) as error:
+        _invoke(monkeypatch, "--doctor", "--json")
+
+    assert error.value.code == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["config"]["error"] == "CORECODER_MAX_ROUNDS must be a positive integer"
 
 
 def test_doctor_validates_flag_conflicts(isolated, monkeypatch, capsys):

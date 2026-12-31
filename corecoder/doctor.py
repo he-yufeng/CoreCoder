@@ -87,6 +87,7 @@ def _inspect_config(issues: list[dict]) -> dict:
         "temperature": config.temperature,
         "fallback_models": list(config.fallback_models),
         "max_cost_usd": config.max_cost_usd,
+        "max_rounds": config.max_rounds,
     }
 
 
@@ -287,6 +288,7 @@ def render_report(report: dict) -> str:
             lines.append(f"  Fallback models: {', '.join(config['fallback_models'])}")
         if config["max_cost_usd"] is not None:
             lines.append(f"  Max cost: ${config['max_cost_usd']}")
+        lines.append(f"  Max rounds: {config['max_rounds']}")
         lines.append(f"  .env: {config['dotenv'] or 'not found'}")
 
     instructions = report["instructions"]
