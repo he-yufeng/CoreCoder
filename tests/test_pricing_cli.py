@@ -175,6 +175,30 @@ def test_llm_pricing_ignores_malformed_override_file(isolated_pricing, text):
     assert llm.estimate_cost_for_usage({"gpt-4o": (1_000_000, 1_000_000)}) == pytest.approx(12.5)
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"gpt-4o": [1, 4]}'.encode("utf-16"),
+        json.dumps({"gpt-4o": [10**400, 4]}).encode("utf-8"),
+    ],
+    ids=["non-utf8", "overflowing-rate"],
+)
+def test_pricing_rejects_undecodable_or_unrepresentable_override(
+    isolated_pricing, monkeypatch, capsys, payload,
+):
+    isolated_pricing.parent.mkdir(parents=True, exist_ok=True)
+    isolated_pricing.write_bytes(payload)
+
+    for argv in (["--pricing"], ["--set-price", "other", "1", "2"], ["--remove-price", "gpt-4o"]):
+        with pytest.raises(SystemExit) as error:
+            _run(monkeypatch, argv)
+        assert error.value.code == 1
+        assert "pricing" in capsys.readouterr().err
+        assert isolated_pricing.read_bytes() == payload
+
+    assert llm.estimate_cost_for_usage({"gpt-4o": (1_000_000, 1_000_000)}) == pytest.approx(12.5)
+
+
 def test_llm_pricing_uses_valid_override(isolated_pricing):
     isolated_pricing.parent.mkdir(parents=True, exist_ok=True)
     isolated_pricing.write_text('{"gpt-4o": [1, 4]}', encoding="utf-8")
