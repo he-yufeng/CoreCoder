@@ -100,6 +100,8 @@ corecoder --rename-session ID --title ""
 
 脚本里用 `corecoder --list-sessions "发布检查" --json`。标准输出是包含 `id`、`model`、`saved_at` 和 `preview` 的数组，只有设了标题才增加 `title`；没有匹配就输出 `[]`。搜索范围、预览和最多 20 条的限制不变。
 
+`--list-sessions` 默认把置顶存档排在最前，其余按会话 ID 从新到旧排列，最多显示 20 条。加 `--sort saved` 可让置顶组和未置顶组各自按保存时间从新到旧排列，加 `--sort oldest` 则从旧到新排列；保存日期未知的存档排在已知日期之后。加 `--limit N` 可修改 20 条上限，`--limit 0` 表示列出全部匹配。两个选项都在其余筛选之后生效，对文本输出和 `--json` 一致，不改变 JSON 字段结构，也不修改存档，而且只在命令行提供，`/sessions` 保留原有筛选。
+
 重要对话可以用 `corecoder --pin-session ID` 置顶，不再埋在不断增加的新存档后面。置顶项排在普通最近记录之前，`corecoder --list-sessions --pinned` 只列这些会话，JSON 字段保持原样。交互界面先 `/save` 再 `/pin`，`/sessions --pinned` 看置顶清单，`/unpin` 取消标记。再次保存同一份存档会保留置顶，新建会话分支则默认不置顶。离线取消也可以用 `corecoder --unpin-session ID`。
 
 不再需要的存档可以用 `corecoder --delete-session ID` 删除。命令先确认存档能正常读取，再只移除 `~/.corecoder/sessions` 里那一个文件；存档不存在或无法读取时会退出 1 且不删除任何东西，其他存档和 undo 快照都不受影响。整个过程离线完成，不需要 API key。

@@ -769,18 +769,47 @@ def _matches_file_path(recorded: str, wanted: str) -> bool:
     )
 
 
+_SESSION_SORTS = ("id", "saved", "oldest")
+
+
+def _session_order_key(saved: SavedSession, sort: str) -> tuple:
+    pinned = saved.pinned_at is not None
+    if sort == "id":
+        return pinned, saved.session_id
+    dated = _saved_date(saved.saved_at) is not None
+    saved_at = saved.saved_at if dated else ""
+    if sort == "saved":
+        return pinned, dated, saved_at, saved.session_id
+    return not pinned, not dated, saved_at, saved.session_id
+
+
+def _order_sessions(items: list[tuple[SavedSession, dict]], sort: str) -> list[dict]:
+    """Order matched sessions with pinned saves first, then the chosen key."""
+    ordered = sorted(items, key=lambda item: _session_order_key(item[0], sort), reverse=sort != "oldest")
+    return [record for _, record in ordered]
+
+
 def list_sessions(
     query: str = "", *, cwd: Path | None = None, search_content: bool = False,
     pinned: bool = False, tag: str | None = None, file_path: str | None = None,
     tool: str | None = None, since: str | None = None, until: str | None = None,
-    limit: int | None = 20,
+    sort: str = "id", limit: int | None = 20,
 ) -> list[dict]:
     """List matching sessions, with pinned sessions ahead of recent filenames.
 
     An optional inclusive ``since`` / ``until`` saved-date window filters
     sessions by their recorded date. Sessions with unknown saved dates are
-    omitted while a window is active.
+    omitted while a window is active. ``sort`` chooses the order inside the
+    pinned and unpinned groups: ``id`` (default) by session id descending,
+    ``saved`` by save time newest first, or ``oldest`` by save time oldest
+    first. Sessions with unknown save times come after dated ones for both
+    time orders. ``limit`` caps the returned matches; ``0`` or ``None`` lists
+    every match.
     """
+    if sort not in _SESSION_SORTS:
+        raise ValueError(f"sort must be one of: {', '.join(_SESSION_SORTS)}")
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be zero or positive")
     since_value, until_value = _window_bounds(since, until)
     query = query.strip().casefold()
     if search_content and not query:
@@ -834,10 +863,9 @@ def list_sessions(
             "saved_at": saved.saved_at,
             "preview": preview,
         })
-        sessions.append((saved.pinned_at is not None, f.stem, record))
+        sessions.append((saved, record))
 
-    sessions.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    records = [record for _, _, record in sessions]
+    records = _order_sessions(sessions, sort)
     return records[:limit] if limit is not None and limit > 0 else records
 
 
