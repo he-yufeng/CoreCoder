@@ -81,10 +81,11 @@ class ContextManager:
         current = estimate_tokens(messages)
         compressed = False
 
-        # Layer 1: snip verbose tool outputs
-        if (force or current > self._snip_at) and self._snip_tool_outputs(messages):
-            compressed = True
-            current = estimate_tokens(messages)
+        # Layer 1: snip verbose tool outputs; the trailing ones are still unread, so only near the limit
+        for limit, end in ((0 if force else self._snip_at, self._safe_split(messages, 1)), (self._collapse_at, None)):
+            if current > limit and self._snip_tool_outputs(messages[:end]):
+                compressed = True
+                current = estimate_tokens(messages)
 
         # Layer 2: LLM-powered summarization of old turns
         if (current > self._summarize_at or (force and len(messages) > 10)) and len(messages) > 10 and self._summarize_old(messages, llm, keep_recent=8):
@@ -265,7 +266,6 @@ class ContextManager:
     @staticmethod
     def _extract_key_info(messages: list[dict]) -> str:
         """Fallback: extract file paths, errors, and decisions without LLM."""
-        import re
         files_seen = set()
         errors = []
 
