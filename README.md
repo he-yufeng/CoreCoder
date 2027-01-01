@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**The nanoGPT of coding agents. A 2.8k-line engine inside 7,588 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
+**The nanoGPT of coding agents. A 2.8k-line engine inside 7,597 readable lines of pure Python: understand how a coding agent actually works, then fork your own.**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| Lines of code | ~2,772 engine / 7,588 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
+| Lines of code | ~2,772 engine / 7,597 total | hundreds of thousands (closed) | tens of thousands of Python | ~600 (two files) |
 | Time to read it all | one afternoon | can't (closed) | a few days of slogging | one afternoon |
 | Breakpoint, change, rerun? | yes, every line | no | yes, but there's a lot | yes |
 | What it's for | understand one, then fork your own | production coding assistant | terminal pair-programming | minimal GPT for teaching |
@@ -36,7 +36,7 @@ CoreCoder is the foundation you stand on while learning from production agents, 
 
 Strip a coding agent down and the core is a `while` loop around a model, plus a few tools that let it act. The hard part is everything the loop has to cope with once it meets the real world. CoreCoder writes that core out honestly in as little code as possible.
 
-The engine (loop, model interface, context, tools, sessions) is 2,772 lines once you drop blank lines and comments. With the outer CLI, config, MCP and packaging, the whole package is 31 files: 7,588 physical lines, 6,595 net. It really runs: it reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and reports token and dollar usage. Mutating calls stop for your consent first, and the offline suite runs on Linux, macOS and Windows.
+The engine (loop, model interface, context, tools, sessions) is 2,772 lines once you drop blank lines and comments. With the outer CLI, config, MCP and packaging, the whole package is 31 files: 7,597 physical lines, 6,604 net. It really runs: it reads and writes files, executes shell, spawns sub-agents, compacts context in three tiers, and reports token and dollar usage. Mutating calls stop for your consent first, and the offline suite runs on Linux, macOS and Windows.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/he-yufeng/CoreCoder/main/assets/demo-plan-hooks.gif" width="760"
@@ -92,7 +92,7 @@ corecoder/
 ├── instructions.py CORECODER.md loading                    50 lines
 ├── skills.py       workspace SKILL.md loading              81 lines
 ├── repomap.py      bounded file and symbol map for --repo-map 185 lines
-├── cli.py          REPL + slash commands + one-shot       1919 lines
+├── cli.py          REPL + slash commands + one-shot       1928 lines
 ├── config.py       saved provider defaults + env config   208 lines
 ├── doctor.py       offline setup diagnostics              349 lines
 ├── pricing.py      inspect and edit price overrides       156 lines
