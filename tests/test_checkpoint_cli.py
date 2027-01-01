@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -171,3 +172,67 @@ def test_checkpoint_options_reject_conflicting_modes(offline, monkeypatch, capsy
         _invoke(monkeypatch, "--list-checkpoints", "--prompt", "hello")
     assert error.value.code == 2
     assert "--list-checkpoints cannot be combined" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("action", ["read", "restore", "remove"])
+def test_undo_checkpoints_stops_on_filesystem_error_and_can_retry(
+    offline, tmp_path, monkeypatch, capsys, action,
+):
+    first = tmp_path / "first.py"
+    latest = tmp_path / "latest.py"
+    _edit_checkpoint(first)
+    if action == "remove":
+        _create_checkpoint(latest)
+    else:
+        _edit_checkpoint(latest)
+
+    method_name = {"read": "read_bytes", "restore": "write_bytes", "remove": "unlink"}[action]
+    original = getattr(Path, method_name)
+
+    def fail_for_latest(path, *args, **kwargs):
+        if path == latest:
+            raise PermissionError("simulated temporary file access error")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, method_name, fail_for_latest)
+        with pytest.raises(SystemExit) as error:
+            _invoke(monkeypatch, "--undo-checkpoints", "2")
+        assert error.value.code == 1
+
+    output = " ".join(capsys.readouterr().out.split())
+    assert "checkpoint was kept" in output
+    assert "simulated temporary file access error" in output
+    assert "2 more checkpoint(s) on the stack." in output
+    assert checkpoints.pending() == 2
+    assert first.read_bytes() == b"new body\n"
+    assert latest.read_bytes() == (b"created body\n" if action == "remove" else b"new body\n")
+
+    _invoke(monkeypatch, "--undo-checkpoints", "2")
+    assert checkpoints.pending() == 0
+    assert first.read_bytes() == b"old body\n"
+    if action == "remove":
+        assert not latest.exists()
+    else:
+        assert latest.read_bytes() == b"old body\n"
+
+
+def test_undo_checkpoints_stops_when_file_is_replaced_by_directory(
+    offline, tmp_path, monkeypatch, capsys,
+):
+    path = tmp_path / "edited.py"
+    _edit_checkpoint(path)
+    path.unlink()
+    path.mkdir()
+    child = path / "keep.txt"
+    child.write_text("keep this directory", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        _invoke(monkeypatch, "--undo-checkpoints", "1")
+
+    assert error.value.code == 1
+    output = " ".join(capsys.readouterr().out.split())
+    assert "checkpoint was kept" in output
+    assert checkpoints.pending() == 1
+    assert child.read_text(encoding="utf-8") == "keep this directory"
+    assert len(json.loads(checkpoints.CHECKPOINTS_FILE.read_text(encoding="utf-8"))) == 1
