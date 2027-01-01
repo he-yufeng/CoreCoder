@@ -47,8 +47,8 @@ def _coerce_existing_rate(value: object, model: str, label: str) -> float:
         raise PricingFileError(f"invalid {label} price for {model!r}: expected a number")
     try:
         rate = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        raise PricingFileError(f"invalid {label} price for {model!r}: expected a number") from None
+    except (TypeError, ValueError, OverflowError):
+        raise PricingFileError(f"invalid {label} price for {model!r}: expected a finite number") from None
     if not math.isfinite(rate) or rate < 0:
         raise PricingFileError(f"invalid {label} price for {model!r}: expected a finite non-negative number")
     return rate
@@ -60,7 +60,7 @@ def load_overrides(path: Path | None = None) -> dict[str, tuple[float, float]]:
         text = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise PricingFileError(f"cannot read pricing file {target}: {exc}") from None
     try:
         raw = json.loads(text)
