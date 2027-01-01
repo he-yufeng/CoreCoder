@@ -209,8 +209,17 @@ def _parse_args():
         p.error("--search-content requires --list-sessions QUERY")
     if args.pinned and args.list_sessions is None:
         p.error("--pinned requires --list-sessions")
-    if args.tag is not None and args.list_sessions is None and args.prune_sessions is None and not args.usage_report:
-        p.error("--tag requires --list-sessions, --prune-sessions or --usage-report")
+    if args.tag is not None and (
+        args.list_sessions is None
+        and args.prune_sessions is None
+        and not args.usage_report
+        and args.export_all_sessions is None
+        and args.backup_sessions is None
+    ):
+        p.error(
+            "--tag requires --list-sessions, --prune-sessions, --usage-report, "
+            "--export-all-sessions or --backup-sessions"
+        )
     if args.tag is not None:
         args.tag = args.tag.strip()
         if not args.tag or not args.tag.isprintable() or len(args.tag) > 32 or "," in args.tag:
@@ -1109,7 +1118,7 @@ def main():
         destination = Path(args.export_all_sessions)
         try:
             records = export_all_sessions(
-                destination, cwd=Path.cwd() if args.here else None,
+                destination, cwd=Path.cwd() if args.here else None, tag=args.tag,
                 since=args.since, until=args.until,
             )
         except (OSError, ValueError) as exc:
@@ -1122,7 +1131,7 @@ def main():
         destination = Path(args.backup_sessions)
         try:
             records = backup_all_sessions(
-                destination, cwd=Path.cwd() if args.here else None,
+                destination, cwd=Path.cwd() if args.here else None, tag=args.tag,
                 since=args.since, until=args.until,
             )
         except (OSError, TypeError, ValueError) as exc:

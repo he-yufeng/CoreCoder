@@ -1170,7 +1170,7 @@ def session_usage_report(
 
 
 def export_all_sessions(
-    destination: Path, *, cwd: Path | None = None,
+    destination: Path, *, cwd: Path | None = None, tag: str | None = None,
     since: str | None = None, until: str | None = None,
 ) -> list[dict]:
     """Write every retained dialogue and an index into a new directory atomically."""
@@ -1181,7 +1181,7 @@ def export_all_sessions(
     staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
     try:
         records = []
-        for metadata in list_sessions(cwd=cwd, since=since, until=until, limit=None):
+        for metadata in list_sessions(cwd=cwd, tag=tag, since=since, until=until, limit=None):
             saved = read_session(metadata["id"])
             filename = f"{saved.session_id}.md"
             (staging / filename).write_text(saved.to_markdown(), encoding="utf-8")
@@ -1213,7 +1213,7 @@ class RestoreReport:
 
 
 def backup_all_sessions(
-    destination: Path, *, cwd: Path | None = None,
+    destination: Path, *, cwd: Path | None = None, tag: str | None = None,
     since: str | None = None, until: str | None = None,
 ) -> list[dict]:
     """Copy readable session archives byte-for-byte and an index into a new directory atomically."""
@@ -1224,7 +1224,7 @@ def backup_all_sessions(
     staging = Path(mkdtemp(prefix=f".{destination.name}.tmp-", dir=destination.parent))
     try:
         records = []
-        for metadata in list_sessions(cwd=cwd, since=since, until=until, limit=None):
+        for metadata in list_sessions(cwd=cwd, tag=tag, since=since, until=until, limit=None):
             session_id = metadata["id"]
             raw = _session_path(session_id).read_bytes()
             saved = _parse_session_data(session_id, json.loads(raw.decode("utf-8")))

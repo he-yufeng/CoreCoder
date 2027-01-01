@@ -88,7 +88,7 @@ corecoder --rename-session ID --title ""
 
 标题只是本地元数据，不会变成一条消息。标题最长 120 个可打印字符，只能占一行，传空标题就清除。改名沿用其他会话命令的原子保存，正文、目录和置顶标记都保留。再次保存同一份存档会保留标题，新建会话分支默认不带标题。有标题的清单和检查 JSON 会多出 `title` 字段，没标题的记录仍保持原来的字段形状。`--search-content` 仍然只查保留的正文，不查标题。
 
-给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--tag TAG` 可按单个标签筛选 `--list-sessions`、`--prune-sessions` 和 `--usage-report`，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。交互界面里先 `/save`，再用 `/rename TITLE`、`/tag TAG`、`/untag TAG` 改当前已保存会话；`/sessions` 支持查询词以及 `--here`、`--pinned`、`--tag TAG`、`--search-content` 筛选，全程不调用模型。
+给旧会话加本地标签用 `corecoder --tag-session ID TAG`，移除用 `corecoder --untag-session ID TAG`。标签按大小写不敏感去重，每个会话最多 20 个，每个标签最多 32 个可打印字符且不能含逗号；改标签会保留消息正文、标题、置顶和已记录用量。`--tag TAG` 可按单个标签筛选 `--list-sessions`、`--prune-sessions`、`--usage-report`、`--export-all-sessions` 和 `--backup-sessions`，默认文本查询也会匹配标签，`--json` 只在本会话有标签时增加 `tags` 数组；检查和 JSON 对话导出同样带上该数组。标签不存在时退出 1，非法标签保持存档原样。交互界面里先 `/save`，再用 `/rename TITLE`、`/tag TAG`、`/untag TAG` 改当前已保存会话；`/sessions` 支持查询词以及 `--here`、`--pinned`、`--tag TAG`、`--search-content` 筛选，全程不调用模型。
 
 只记得对话后面的一句话时，用 `corecoder --list-sessions "发布检查" --search-content`。它查存档里仍保留的用户和助手正文，不查工具输出、隐藏字段或自动摘要。最多列出 20 条，预览取第一条仍保留的用户消息，不输出命中正文。这条命令可离线运行，也可以和 `--here`、`--json` 一起用。
 
@@ -130,9 +130,9 @@ corecoder --rename-session ID --title ""
 
 想复盘对话但不想继续运行时，用 `corecoder --export-session ID > dialogue.md` 导出 UTF-8 Markdown。它按原序保留存档里仍有的用户和助手正文，不包括内部摘要和结构化工具数据，不修改存档，也不用 API key。已经被压缩掉的回合不会恢复，正文也不会自动脱敏。加 `--format json` 可导出同一份保留对话的机器可读对象：`session_id`、`model`、`saved_at`、可选 `cwd` 和 `title`，以及按原序排列的 `role`/`content` 消息列表。JSON 与 Markdown 的省略范围一致，`--format` 只能和 `--export-session` 一起使用。
 
-需要可读的 Markdown 归档时，用 `corecoder --export-all-sessions ./session-backup`。每份能读取的存档各生成一个 Markdown 文件，另写 `index.json`，记录 ID、模型、保存时间、文件名、存档消息数和保留回合数。加 `--here` 只导出当前目录记录的会话，`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不导出。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布，已有路径绝不替换，导出失败也不会留下发布到一半的备份。原存档不变，正文同样不会自动脱敏。
+需要可读的 Markdown 归档时，用 `corecoder --export-all-sessions ./session-backup`。每份能读取的存档各生成一个 Markdown 文件，另写 `index.json`，记录 ID、模型、保存时间、文件名、存档消息数和保留回合数。加 `--here` 只导出当前目录记录的会话，加 `--tag TAG` 只导出带该标签的会话（规则与 `--list-sessions` 相同，不区分大小写），`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不导出。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布，已有路径绝不替换，导出失败也不会留下发布到一半的备份。原存档不变，正文同样不会自动脱敏。
 
-想连同置顶、标题、目录、用量计数以及当前版本还不认识的字段一起备份原始存档，用 `corecoder --backup-sessions ./session-backup`。命令把每份能读取的 `ID.json` 逐字节复制过去，并写一份 `index.json`，记录每个 ID、模型、保存时间、文件名、SHA-256、字节数、存档消息数和保留回合数。加 `--here` 只备份当前目录记录的会话，`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不备份。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布。恢复时用 `corecoder --restore-sessions ./session-backup`，把缺少的存档写回本地会话目录。命令先验证全部存档和校验和，再开始写入；缺少的 ID 逐字节补回，已有存档直接跳过，不覆盖。两个命令都离线工作，不改消息正文，也不打印对话。
+想连同置顶、标题、目录、用量计数以及当前版本还不认识的字段一起备份原始存档，用 `corecoder --backup-sessions ./session-backup`。命令把每份能读取的 `ID.json` 逐字节复制过去，并写一份 `index.json`，记录每个 ID、模型、保存时间、文件名、SHA-256、字节数、存档消息数和保留回合数。加 `--here` 只备份当前目录记录的会话，加 `--tag TAG` 只备份带该标签的会话（规则与 `--list-sessions` 相同，不区分大小写），`--since`/`--until` 限定包含两端的保存日期窗口；启用窗口时保存日期未知的存档不备份。目标目录必须尚不存在：所有文件先在同级暂存目录写完整，再原子改名发布。恢复时用 `corecoder --restore-sessions ./session-backup`，把缺少的存档写回本地会话目录。命令先验证全部存档和校验和，再开始写入；缺少的 ID 逐字节补回，已有存档直接跳过，不覆盖。两个命令都离线工作，不改消息正文，也不打印对话。
 
 如果最后一次的方案走偏了，可以在那条请求之前另存一份，再换个问法，不把第一次的回答带给模型。比如原档显示 `Retained turns: 3`：
 
