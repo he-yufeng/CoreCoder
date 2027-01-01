@@ -153,8 +153,8 @@ def _split_words(statement: str) -> list[str]:
 
 
 def _split_statements(command: str) -> list[list[str]]:
-    """Split a shell command into per-statement word lists on `&&` and `;`,
-    honoring quotes. Words come back dequoted, so `cd "my dir"` arrives as
+    """Split a shell command into per-statement word lists on `&&`, `;` and
+    newlines, honoring quotes and comments. Words come back dequoted, so `cd "my dir"` arrives as
     ["cd", "my dir"] and a separator inside quotes never splits."""
     statements: list[str] = []
     quote: str | None = None
@@ -167,29 +167,29 @@ def _split_statements(command: str) -> list[list[str]]:
                 quote = None
         elif ch in ("'", '"'):
             quote = ch
+        elif ch == "#" and (i == 0 or command[i - 1].isspace()):
+            i = (command + "\n").index("\n", i)  # a quote in a comment opens nothing
+            continue
         else:
             is_and = command[i : i + 2] == "&&"
-            if ch == ";" or is_and:
-                statement = command[start:i]
-                if statement.strip():
-                    statements.append(statement)
+            if ch in ";\n" or is_and:
+                statements.append(command[start:i])
                 i += 2 if is_and else 1
                 start = i
                 continue
         i += 1
-    tail = command[start:]
-    if tail.strip():
-        statements.append(tail)
-    return [_split_words(statement) for statement in statements]
+    statements.append(command[start:])
+    return [words for statement in statements if (words := _split_words(statement))]
 
 
 def _update_cwd(command: str, current_cwd: str):
     """Track directory changes from cd commands, per thread."""
-    # walk each cd in a && or ; chain, resolving relative targets against the dir the
+    # walk each cd in a &&, ; or newline chain, resolving relative targets against the dir the
     # previous cd landed in (not the original cwd) so `cd a && cd b` ends in a/b.
     # a parenthesized group is a subshell — `( cd a )` never changes this shell's
-    # cwd, so scrub those before scanning; a bare `cd` goes home.
-    scrubbed = re.sub(r"\([^()]*\)", " ", command)
+    # cwd, and a heredoc body is data, so scrub those before scanning; a bare `cd` goes home.
+    scrubbed = re.sub(r"(?ms)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2$", r"\3", command)
+    scrubbed = re.sub(r"\([^()]*\)", " ", scrubbed)
     running = current_cwd
     changed = False
     for words in _split_statements(scrubbed):
