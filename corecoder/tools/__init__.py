@@ -2,6 +2,7 @@
 
 from .agent import AgentTool
 from .bash import BashTool
+from .claude_mem import ClaudeMemClient, ClaudeMemTool, load_claude_mem_tools
 from .edit import EditFileTool
 from .glob_tool import GlobTool
 from .grep import GrepTool
@@ -20,3 +21,9 @@ ALL_TOOLS = [
     AgentTool(),
 ]
 
+__all__ = [
+    "ALL_TOOLS",
+    "ClaudeMemClient",
+    "ClaudeMemTool",
+    "load_claude_mem_tools",
+]
