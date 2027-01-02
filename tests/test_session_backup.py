@@ -308,6 +308,110 @@ def test_restore_rejects_missing_or_unusable_backup_directories(
         assert not isolated_sessions.exists()
 
 
+def test_verify_backup_reports_valid_backup_without_touching_sessions(
+    isolated_sessions, tmp_path, monkeypatch, capsys,
+):
+    session.save_session([{"role": "user", "content": "alpha prompt"}], "m", "alpha")
+    session.save_session([{"role": "user", "content": "beta prompt"}], "m", "beta")
+    destination = tmp_path / "backup"
+    _invoke(monkeypatch, "--backup-sessions", str(destination))
+    capsys.readouterr()
+    raw_sizes = {path.name: path.read_bytes() for path in destination.iterdir() if path.is_file()}
+    total_bytes = sum(len(raw_sizes[name]) for name in ("alpha.json", "beta.json"))
+    untouched_local = tmp_path / "fresh-local-sessions"
+    monkeypatch.setattr(session, "SESSIONS_DIR", untouched_local)
+
+    _invoke(monkeypatch, "--verify-backup", str(destination), "--json")
+    result = capsys.readouterr()
+    assert result.err == ""
+    assert json.loads(result.out) == {
+        "backup": str(destination.resolve()),
+        "valid": True,
+        "sessions": 2,
+        "bytes": total_bytes,
+    }
+    assert not untouched_local.exists()
+    assert {path.name: path.read_bytes() for path in destination.iterdir() if path.is_file()} == raw_sizes
+
+    _invoke(monkeypatch, "--verify-backup", str(destination))
+    result = capsys.readouterr()
+    assert result.err == ""
+    assert result.out.strip() == f"Backup OK: 2 sessions, {total_bytes} bytes in {destination.resolve()}"
+    assert not untouched_local.exists()
+
+
+def test_verify_backup_reports_invalid_backup_and_leaves_it_unchanged(
+    isolated_sessions, tmp_path, monkeypatch, capsys,
+):
+    session.save_session([{"role": "user", "content": "alpha"}], "m", "alpha")
+    session.save_session([{"role": "user", "content": "beta"}], "m", "beta")
+    base = tmp_path / "base-backup"
+    _invoke(monkeypatch, "--backup-sessions", str(base))
+    capsys.readouterr()
+    untouched_local = tmp_path / "fresh-local-sessions"
+    monkeypatch.setattr(session, "SESSIONS_DIR", untouched_local)
+
+    cases = [
+        ("tampered", "does not match its index"),
+        ("missing_archive", "backup archive not found"),
+        ("bad_checksum", "invalid checksum"),
+        ("bad_session", "invalid session archive"),
+        ("not_list", "expected a list"),
+        ("missing_index", "index.json"),
+    ]
+    for name, expected in cases:
+        case_dir = tmp_path / f"case-{name}"
+        shutil.copytree(base, case_dir)
+        index_path = case_dir / "index.json"
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        if name == "tampered":
+            (case_dir / "beta.json").write_bytes((case_dir / "beta.json").read_bytes() + b" ")
+        elif name == "missing_archive":
+            (case_dir / "beta.json").unlink()
+        elif name == "bad_checksum":
+            index[0]["sha256"] = "not-a-digest"
+            index_path.write_text(json.dumps(index), encoding="utf-8")
+        elif name == "bad_session":
+            raw = b'{"model": "m", "messages": null}'
+            (case_dir / "beta.json").write_bytes(raw)
+            next(row for row in index if row["id"] == "beta").update({
+                "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+            })
+            index_path.write_text(json.dumps(index), encoding="utf-8")
+        elif name == "not_list":
+            index_path.write_text("{}", encoding="utf-8")
+        elif name == "missing_index":
+            index_path.unlink()
+        before = {path.name: path.read_bytes() for path in case_dir.iterdir() if path.is_file()}
+
+        with pytest.raises(SystemExit) as error:
+            _invoke(monkeypatch, "--verify-backup", str(case_dir), "--json")
+
+        result = capsys.readouterr()
+        assert error.value.code == 1, name
+        assert result.err == "", name
+        payload = json.loads(result.out)
+        assert payload["valid"] is False and payload["sessions"] == 0 and payload["bytes"] == 0, name
+        assert payload["backup"] == str(case_dir.resolve()), name
+        assert expected in payload["error"].lower(), (name, payload)
+        assert {path.name: path.read_bytes() for path in case_dir.iterdir() if path.is_file()} == before, name
+        assert not untouched_local.exists(), name
+
+
+def test_verify_backup_missing_or_unusable_directory_prints_text_error(
+    isolated_sessions, tmp_path, monkeypatch, capsys,
+):
+    for backup in (tmp_path / "missing", tmp_path / "file-backup"):
+        if backup.name == "file-backup":
+            backup.write_text("not a directory", encoding="utf-8")
+        with pytest.raises(SystemExit) as error:
+            _invoke(monkeypatch, "--verify-backup", str(backup))
+        result = capsys.readouterr()
+        assert error.value.code == 1 and result.out == ""
+        assert "could not verify backup" in result.err.lower()
+        assert not isolated_sessions.exists()
+
+
 @pytest.mark.parametrize("args", [
     ["--backup-sessions", "one", "--resume", "one"],
     ["--backup-sessions", "one", "--list-sessions"],
@@ -318,6 +422,13 @@ def test_restore_rejects_missing_or_unusable_backup_directories(
     ["--restore-sessions", "one", "--json"],
     ["--restore-sessions", "one", "--here"],
     ["--backup-sessions", "one", "--restore-sessions", "two"],
+    ["--verify-backup", "one", "--resume", "one"],
+    ["--verify-backup", "one", "--list-sessions"],
+    ["--verify-backup", "one", "-p", ""],
+    ["--verify-backup", "one", "--demo"],
+    ["--verify-backup", "one", "--here"],
+    ["--verify-backup", "one", "--backup-sessions", "two"],
+    ["--verify-backup", "one", "--restore-sessions", "two"],
 ])
 def test_backup_commands_reject_conflicting_modes(args, isolated_sessions, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["corecoder", *args])
