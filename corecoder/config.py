@@ -22,7 +22,7 @@ def _model_name(value: object) -> str:
 
 
 def _provider_name(value: object) -> str:
-    if value not in {"openai", "litellm"}:
+    if not isinstance(value, str) or value not in {"openai", "litellm"}:
         raise ProviderConfigError("provider config provider must be 'openai' or 'litellm'")
     return value
 

@@ -115,6 +115,8 @@ def test_clear_provider_removes_only_saved_file(isolated_provider_config, monkey
         '{"model": ""}',
         '{"model": 42}',
         '{"provider": "unknown"}',
+        '{"provider": []}',
+        '{"provider": {}}',
         '{"base_url": 42}',
         '{"api_key": "must-not-be-here"}',
     ],
@@ -133,17 +135,21 @@ def test_malformed_provider_file_is_never_silently_used_or_overwritten(
         assert isolated_provider_config.read_text(encoding="utf-8") == text
 
 
+@pytest.mark.parametrize("text", ["{not json", '{"provider": []}', '{"provider": {}}'])
 def test_malformed_provider_file_stops_normal_start_cleanly(
-    isolated_provider_config, monkeypatch, capsys,
+    isolated_provider_config, monkeypatch, capsys, text,
 ):
     isolated_provider_config.parent.mkdir(parents=True)
-    isolated_provider_config.write_text("{not json", encoding="utf-8")
+    isolated_provider_config.write_text(text, encoding="utf-8")
 
     with pytest.raises(SystemExit) as error:
         _run(monkeypatch, ["--model", "new-model"])
 
     assert error.value.code == 1
-    assert "provider config" in capsys.readouterr().err
+    output = capsys.readouterr()
+    assert "provider config" in output.err
+    assert output.out == ""
+    assert isolated_provider_config.read_text(encoding="utf-8") == text
 
 
 @pytest.mark.parametrize(
