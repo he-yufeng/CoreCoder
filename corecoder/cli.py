@@ -70,6 +70,7 @@ from .session import (
     usage_by_project,
     usage_by_tag,
     usage_snapshot,
+    verify_backup,
 )
 from .skills import SkillError, compose_skill_prompt
 from .tools import ALL_TOOLS
@@ -126,6 +127,7 @@ def _parse_args():
     sessions.add_argument("--export-all-sessions", metavar="DIR", help="Export all retained dialogues and an index into a new directory")
     sessions.add_argument("--backup-sessions", metavar="DIR", help="Back up every readable session archive raw with an index into a new directory")
     sessions.add_argument("--restore-sessions", metavar="DIR", help="Restore missing session archives from a backup directory without overwriting existing saves")
+    sessions.add_argument("--verify-backup", metavar="DIR", help="Verify a raw session backup's archives and checksums without restoring")
     sessions.add_argument("--fork-session", metavar="ID", help="Create a session before a retained turn, offline")
     sessions.add_argument("--compare-sessions", nargs=2, metavar=("LEFT", "RIGHT"), help="Compare two saved histories offline")
     sessions.add_argument("--pin-session", metavar="ID", help="Pin a saved session and keep it ahead of recent sessions")
@@ -247,8 +249,8 @@ def _parse_args():
         p.error("--json cannot be combined with --undo-checkpoints")
     if args.json and args.discard_checkpoints is not None:
         p.error("--json cannot be combined with --discard-checkpoints")
-    if args.json and args.list_sessions is None and args.inspect_session is None and not has_prompt and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None:
-        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions or --prompt/--prompt-file")
+    if args.json and args.list_sessions is None and args.inspect_session is None and not has_prompt and not args.usage_report and not args.list_checkpoints and not args.doctor and not args.pricing and not args.permissions and args.prune_sessions is None and args.verify_backup is None:
+        p.error("--json requires --list-sessions, --inspect-session, --usage-report, --list-checkpoints, --doctor, --pricing, --permissions, --prune-sessions, --verify-backup or --prompt/--prompt-file")
     if args.save_provider and args.api_key:
         p.error("--api-key cannot be combined with --save-provider; keys stay in the environment")
     if args.clear_provider and (args.model or args.base_url or args.provider):
@@ -323,6 +325,7 @@ def _parse_args():
             ("--export-all-sessions", args.export_all_sessions is not None),
             ("--backup-sessions", args.backup_sessions is not None),
             ("--restore-sessions", args.restore_sessions is not None),
+            ("--verify-backup", args.verify_backup is not None),
             ("--fork-session", args.fork_session is not None),
             ("--compare-sessions", args.compare_sessions is not None),
             ("--pin-session", args.pin_session is not None),
@@ -1138,6 +1141,36 @@ def main():
             err_console.print(f"Could not back up sessions: {exc}", style="red", markup=False)
             raise SystemExit(1) from None
         console.print(f"Backed up {len(records)} sessions to {destination.resolve()}", markup=False, soft_wrap=True)
+        return
+
+    if args.verify_backup is not None:
+        backup = Path(args.verify_backup)
+        try:
+            report = verify_backup(backup)
+        except (OSError, TypeError, ValueError) as exc:
+            if args.json:
+                sys.stdout.write(json.dumps({
+                    "backup": str(backup.resolve()),
+                    "valid": False,
+                    "sessions": 0,
+                    "bytes": 0,
+                    "error": str(exc),
+                }, ensure_ascii=False) + "\n")
+            else:
+                err_console.print(f"Could not verify backup: {exc}", style="red", markup=False)
+            raise SystemExit(1) from None
+        if args.json:
+            sys.stdout.write(json.dumps({
+                "backup": str(report.backup),
+                "valid": True,
+                "sessions": report.sessions,
+                "bytes": report.bytes,
+            }, ensure_ascii=False) + "\n")
+        else:
+            console.print(
+                f"Backup OK: {report.sessions} sessions, {report.bytes} bytes in {report.backup}",
+                markup=False, soft_wrap=True,
+            )
         return
 
     if args.restore_sessions is not None:
