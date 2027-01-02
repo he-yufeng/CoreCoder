@@ -153,7 +153,13 @@ def test_usage_by_tag_empty(isolated_sessions):
     "args, message",
     [
         (["--by-tag"], "--by-tag requires --usage-report"),
-        (["--tag", "work"], "--tag requires --list-sessions, --prune-sessions or --usage-report"),
+        (
+            ["--tag", "work"],
+            (
+                "--tag requires --list-sessions, --prune-sessions, --usage-report, "
+                "--export-all-sessions or --backup-sessions"
+            ),
+        ),
         (["--usage-report", "--tag", "bad, tag"], "--tag must be a printable tag"),
     ],
 )
