@@ -242,6 +242,24 @@ def test_read_file_offset_limit(tmp_path):
     assert "line14" not in r  # 5-line limit stops at content line13
 
 
+def test_read_file_non_positive_limit_and_past_end_offset(tmp_path):
+    read = get_tool("read_file")
+    path = tmp_path / "sample.txt"
+    path.write_text("alpha\nbeta\ngamma\n", encoding="utf-8")
+
+    for bad_limit in (0, -2):
+        r = read.execute(file_path=str(path), offset=1, limit=bad_limit)
+        assert r.startswith("Error:")
+
+    past_end = read.execute(file_path=str(path), offset=50, limit=10)
+    assert "beyond end of file" in past_end
+    assert "(empty file)" not in past_end
+
+    empty_path = tmp_path / "empty.txt"
+    empty_path.write_text("", encoding="utf-8")
+    assert read.execute(file_path=str(empty_path)) == "(empty file)"
+
+
 def test_read_write_unicode_roundtrip(tmp_path):
     """Non-ASCII content must survive write->read as UTF-8 regardless of OS locale.
 
