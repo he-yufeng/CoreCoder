@@ -2,7 +2,7 @@
 
 # CoreCoder
 
-**编程 agent 里的 nanoGPT。2.8k 行引擎、整包 7,650 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
+**编程 agent 里的 nanoGPT。2.8k 行引擎、整包 7,658 行纯 Python 全部一口气可读，读懂一个 coding agent 到底怎么运作，再 fork 出你自己的。**
 
 *learn from it · fork it · ship something better*
 
@@ -25,7 +25,7 @@
 
 | | CoreCoder | Claude Code | aider | nanoGPT |
 |---|---|---|---|---|
-| 代码量 | 引擎约 2785 行 / 整包 7,650 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
+| 代码量 | 引擎约 2785 行 / 整包 7,658 行 | 几十万行（闭源） | 数万行 Python | 约 600 行（两个文件） |
 | 读完要多久 | 一个下午 | 读不了（闭源） | 得啃几天 | 一个下午 |
 | 能不能下断点改了再跑 | 能，每一行 | 不能 | 能，但量大 | 能 |
 | 定位 | 读懂并 fork 出你自己的 agent | 生产级编程助手 | 终端结对编程 | 教学用最小 GPT |
@@ -36,7 +36,7 @@ CoreCoder 是借生产级 agent 来学、来起步的那块地基，不在同一
 
 把 coding agent 扒到底，核心就是一个套着大模型的 `while` 循环，外加几件让它真正动手的工具；难的从来是循环跑进真实世界以后要兜的底。CoreCoder 就是把这个核心老老实实写出来的最小版本。
 
-引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2,785 行。连最外层的 CLI、配置、MCP 和打包一起算，整个包 31 个文件、物理 7,650 行、净 6,649 行。它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能报出 token 和估算费用。改动类调用会先等你同意，离线测试在 Linux、macOS 和 Windows 上都能跑。
+引擎部分（循环、模型接口、上下文、工具、会话）去掉空行和注释是 2,785 行。连最外层的 CLI、配置、MCP 和打包一起算，整个包 31 个文件、物理 7,658 行、净 6,655 行。它真能跑：读写文件、执行 shell、派子 agent、分三层压上下文，还能报出 token 和估算费用。改动类调用会先等你同意，离线测试在 Linux、macOS 和 Windows 上都能跑。
 
 <p align="center">
   <img src="assets/demo-plan-hooks.gif" width="760"

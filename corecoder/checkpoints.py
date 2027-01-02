@@ -87,25 +87,33 @@ def undo() -> str:
     checkpoint = _stack[-1]
     path_str, prior = checkpoint.path, checkpoint.prior
     p = Path(path_str)
-    current = p.read_bytes() if p.exists() else None
-    if checkpoint.after is not None and p.exists() and current != checkpoint.after:
+    try:
+        current = p.read_bytes() if p.exists() else None
+        if checkpoint.after is not None and p.exists() and current != checkpoint.after:
+            return (
+                f"Skipped {path_str}: the file changed after the edit. "
+                "The checkpoint was kept; review the file before undoing it."
+            )
+        if prior is None:
+            p.unlink(missing_ok=True)
+            msg = f"Removed {path_str} (created this session)."
+        else:
+            # the parent tree may be gone by now: bash side effects are untracked,
+            # so recreate it instead of dying on FileNotFoundError
+            recreated = not p.parent.exists()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(prior)
+            msg = f"Restored {path_str}." if not recreated else (
+                f"Restored {path_str} (recreated missing parent directories)."
+            )
+    except OSError as exc:
         return (
-            f"Skipped {path_str}: the file changed after the edit. "
-            "The checkpoint was kept; review the file before undoing it."
+            f"Skipped {path_str}: {exc}. "
+            "The checkpoint was kept; review the file before retrying."
         )
+    # Only consume the checkpoint after the filesystem operation succeeds.
+    # On failure, keep the stack intact so a later undo can retry the same edit.
     _stack.pop()
-    if prior is None:
-        p.unlink(missing_ok=True)
-        msg = f"Removed {path_str} (created this session)."
-    else:
-        # the parent tree may be gone by now: bash side effects are untracked,
-        # so recreate it instead of dying on FileNotFoundError
-        recreated = not p.parent.exists()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(prior)
-        msg = f"Restored {path_str}." if not recreated else (
-            f"Restored {path_str} (recreated missing parent directories)."
-        )
     _save()
     return msg
 
