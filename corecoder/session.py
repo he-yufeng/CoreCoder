@@ -1212,6 +1212,15 @@ class RestoreReport:
     skipped: int
 
 
+@dataclass(frozen=True)
+class BackupReport:
+    """Integrity summary for a raw session backup."""
+
+    backup: Path
+    sessions: int
+    bytes: int
+
+
 def backup_all_sessions(
     destination: Path, *, cwd: Path | None = None, tag: str | None = None,
     since: str | None = None, until: str | None = None,
@@ -1251,8 +1260,7 @@ def backup_all_sessions(
     return records
 
 
-def restore_all_sessions(backup_dir: Path) -> RestoreReport:
-    """Validate a raw backup and copy missing archives into the sessions directory."""
+def _validated_backup_archives(backup_dir: Path) -> tuple[Path, list[tuple[str, bytes]]]:
     backup = backup_dir.resolve()
     if not backup.is_dir():
         raise ValueError(f"Backup directory not found: {backup}")
@@ -1297,6 +1305,18 @@ def restore_all_sessions(backup_dir: Path) -> RestoreReport:
             raise ValueError(f"Invalid session archive in backup: {filename}") from exc
         pending.append((session_id, raw))
         seen.add(session_id)
+    return backup, pending
+
+
+def verify_backup(backup_dir: Path) -> BackupReport:
+    """Validate a raw backup without reading or changing the local sessions."""
+    backup, pending = _validated_backup_archives(backup_dir)
+    return BackupReport(backup=backup, sessions=len(pending), bytes=sum(len(raw) for _, raw in pending))
+
+
+def restore_all_sessions(backup_dir: Path) -> RestoreReport:
+    """Validate a raw backup and copy missing archives into the sessions directory."""
+    _, pending = _validated_backup_archives(backup_dir)
 
     restored = 0
     skipped = 0

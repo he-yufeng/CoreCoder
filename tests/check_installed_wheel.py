@@ -51,6 +51,7 @@ def main():
         assert "--skill" in help_result.stdout
         assert "--prompt-file" in help_result.stdout
         assert "--max-rounds" in help_result.stdout
+        assert "--verify-backup" in help_result.stdout
         env = os.environ.copy()
         for key in ("OPENAI_API_KEY", "DEEPSEEK_API_KEY", "CORECODER_API_KEY", "PYTHONPATH"):
             env.pop(key, None)
@@ -782,6 +783,15 @@ def main():
         assert (raw_backup / "wheel-session.json").read_bytes() == before
         assert not (raw_backup / "corrupt-session.json").exists()
         assert "Backed up 9 sessions" in backed_up.stdout and not backed_up.stderr
+        verified = subprocess.run(
+            [cli, "--verify-backup", str(raw_backup), "--json"], cwd=work, env=env,
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        verify_payload = json.loads(verified.stdout)
+        assert verify_payload == {
+            "backup": str(raw_backup.resolve()), "valid": True,
+            "sessions": 9, "bytes": sum(row["bytes"] for row in raw_index),
+        } and not verified.stderr
         restore_home = Path(work) / "restore-home"
         restore_home.mkdir()
         restore_env = env | {"HOME": str(restore_home), "USERPROFILE": str(restore_home)}
@@ -1045,7 +1055,8 @@ def main():
                       "pricingConflictExit": pricing_conflict.returncode,
                       "pricingSetConflictExit": set_price_conflict.returncode,
                       "sessionExportAllExit": exported_all.returncode, "mcpPaginationTools": len(loaded_tools),
-                      "sessionBackupExit": backed_up.returncode, "sessionRestoreExit": restored.returncode,
+                      "sessionBackupExit": backed_up.returncode, "sessionVerifyExit": verified.returncode,
+                      "sessionVerifyValid": verify_payload["valid"], "sessionRestoreExit": restored.returncode,
                       "sessionRestoreAgainExit": restored_again.returncode,
                       "resourceTestsExit": result}, indent=2))
     raise SystemExit(result)
